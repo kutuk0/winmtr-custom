@@ -1,0 +1,26 @@
+name: Build WinMTR
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Setup MSBuild
+      uses: microsoft/setup-msbuild@v2
+
+    - name: Build Release x64
+      run: msbuild WinMTR.sln /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143
+
+    - name: Upload WinMTR.exe
+      uses: actions/upload-artifact@v4
+      with:
+        name: WinMTR-x64
+        path: x64/Release/WinMTR.exe
