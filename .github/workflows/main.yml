@@ -16,11 +16,29 @@ jobs:
     - name: Setup MSBuild
       uses: microsoft/setup-msbuild@v2
 
-    - name: Build Release x64
-      run: msbuild WinMTR.sln /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143
+    - name: Install MFC & Build Release x64
+      shell: pwsh
+      run: |
+        $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+        $mfcLib = Get-ChildItem "$vsPath\VC\Tools\MSVC\*\atlmfc\lib\x64\nafxcw.lib" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+
+        if (-not $mfcLib) {
+          Write-Host "MFC ve MBCS bilesenleri kuruluyor..."
+          $p = Start-Process -FilePath "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe" `
+            -ArgumentList "modify", "--installPath", "`"$vsPath`"", "--add", "Microsoft.VisualStudio.Component.VC.ATLMFC", "--add", "Microsoft.VisualStudio.Component.VC.MFC.MBCS", "--quiet", "--norestart" `
+            -Wait -PassThru
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit $p.ExitCode }
+          $mfcLib = Get-ChildItem "$vsPath\VC\Tools\MSVC\*\atlmfc\lib\x64\nafxcw.lib" | Sort-Object FullName -Descending | Select-Object -First 1
+        }
+
+        $msvcVer = $mfcLib.Directory.Parent.Parent.Parent.Name
+        $toolset = if ($msvcVer -like "14.5*") { "v145" } else { "v143" }
+        Write-Host "Kullanilan Toolset: $toolset (MSVC $msvcVer)"
+
+        msbuild WinMTR.sln /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=$toolset
 
     - name: Upload WinMTR.exe
       uses: actions/upload-artifact@v4
       with:
         name: WinMTR-x64
-        path: x64/Release/WinMTR.exe
+        path: "**/WinMTR.exe"
