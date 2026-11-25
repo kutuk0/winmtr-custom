@@ -13,10 +13,10 @@
 #ifndef WINMTRPROPERTIES_H_
 #define WINMTRPROPERTIES_H_
 
-
+#include "WinMTRTheme.h"
 
 //*****************************************************************************
-// CLASS:  WinMTRLicense
+// CLASS:  WinMTRProperties
 //
 //
 //*****************************************************************************
@@ -25,6 +25,7 @@ class WinMTRProperties : public CDialog
 {
 public:
 	WinMTRProperties(CWnd* pParent = NULL);
+	~WinMTRProperties();
 
 	
 	enum { IDD = IDD_DIALOG_PROPERTIES };
@@ -57,8 +58,13 @@ protected:
 	virtual void DoDataExchange(CDataExchange* pDX);
 
 	virtual BOOL OnInitDialog();
+	afx_msg HBRUSH OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor);
 	
 	DECLARE_MESSAGE_MAP()
+
+private:
+	std::vector<WinMTRDarkButton*> m_themeButtons;
+	std::vector<WinMTRDarkGroupBox*> m_themeGroupBoxes;
 };
 
-#endif // ifndef WINMTRLICENSE_H_
+#endif // ifndef WINMTRPROPERTIES_H_

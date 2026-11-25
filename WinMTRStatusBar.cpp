@@ -1,5 +1,6 @@
 #include "WinMTRGlobal.h"
 #include "WinMTRStatusBar.h"
+#include "WinMTRTheme.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -29,6 +30,8 @@ WinMTRStatusBar::~WinMTRStatusBar()
 BEGIN_MESSAGE_MAP(WinMTRStatusBar, CStatusBar)
 	//{{AFX_MSG_MAP(WinMTRStatusBar)
 	ON_WM_CREATE()
+	ON_WM_ERASEBKGND()
+	ON_WM_PAINT()
 	//}}AFX_MSG_MAP
 END_MESSAGE_MAP()
 
@@ -43,6 +46,70 @@ int WinMTRStatusBar::OnCreate(LPCREATESTRUCT lpCreateStruct)
 		return -1;
 	
 	return 0;
+}
+
+BOOL WinMTRStatusBar::OnEraseBkgnd(CDC* pDC)
+{
+	if (WinMTRTheme::Instance().IsDarkMode()) {
+		CRect rc;
+		GetClientRect(&rc);
+		pDC->FillSolidRect(&rc, WinMTRTheme::Instance().StatusBgColor());
+		return TRUE;
+	}
+	return CStatusBar::OnEraseBkgnd(pDC);
+}
+
+void WinMTRStatusBar::OnPaint()
+{
+	if (!WinMTRTheme::Instance().IsDarkMode()) {
+		CStatusBar::OnPaint();
+		return;
+	}
+
+	CPaintDC dc(this);
+	CRect rcClient;
+	GetClientRect(&rcClient);
+
+	const COLORREF bgClr = WinMTRTheme::Instance().StatusBgColor();
+	const COLORREF borderClr = WinMTRTheme::Instance().BorderColor();
+	const COLORREF textClr = WinMTRTheme::Instance().TextColor();
+
+	dc.FillSolidRect(&rcClient, bgClr);
+	dc.FillSolidRect(rcClient.left, rcClient.top, rcClient.Width(), 1, borderClr);
+
+	CFont *pFont = GetFont();
+	CFont *pOldFont = pFont ? dc.SelectObject(pFont) : NULL;
+	dc.SetBkMode(TRANSPARENT);
+	dc.SetTextColor(textClr);
+
+	for (int i = 0; i < m_nCount; i++) {
+		CRect rcPane;
+		GetItemRect(i, &rcPane);
+
+		UINT paneID = GetItemID(i);
+		bool hasChildCtrl = false;
+		for (int c = 0; c < m_arrPaneControls.GetSize(); c++) {
+			if (m_arrPaneControls[c]->nID == paneID) {
+				hasChildCtrl = true;
+				break;
+			}
+		}
+
+		if (i > 0 && rcPane.left > 0) {
+			dc.FillSolidRect(rcPane.left - 1, rcPane.top + 3, 1, rcPane.Height() - 6, borderClr);
+		}
+
+		if (!hasChildCtrl) {
+			CString text = GetPaneText(i);
+			CRect rcText(rcPane);
+			rcText.DeflateRect(6, 2);
+			dc.DrawText(text, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+		}
+	}
+
+	if (pOldFont) {
+		dc.SelectObject(pOldFont);
+	}
 }
 
 //////////////////////////////////////////////////////////////////////////

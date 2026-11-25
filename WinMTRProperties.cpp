@@ -20,6 +20,7 @@ static char THIS_FILE[] = __FILE__;
 // 
 //*****************************************************************************
 BEGIN_MESSAGE_MAP(WinMTRProperties, CDialog)
+	ON_WM_CTLCOLOR()
 END_MESSAGE_MAP()
 
 
@@ -30,11 +31,21 @@ END_MESSAGE_MAP()
 //*****************************************************************************
 WinMTRProperties::WinMTRProperties(CWnd* pParent) : CDialog(WinMTRProperties::IDD, pParent)
 {
+	host[0] = '\0';
+	ip[0] = '\0';
+	comment[0] = '\0';
+	ping_last = ping_best = ping_avrg = ping_worst = 0.0f;
+	pck_sent = pck_recv = pck_loss = 0;
+}
+
+WinMTRProperties::~WinMTRProperties()
+{
+	WinMTRTheme::CleanupControlVectors(m_themeButtons, m_themeGroupBoxes);
 }
 
 
 //*****************************************************************************
-// WinMTRroperties::DoDataExchange
+// WinMTRProperties::DoDataExchange
 //
 // 
 //*****************************************************************************
@@ -86,6 +97,13 @@ BOOL WinMTRProperties::OnInitDialog()
 	sprintf(buf, "%.1f", ping_avrg);
 	m_editAvrg.SetWindowText(buf);
 
+	WinMTRTheme::Instance().ApplyDialogTheme(this, m_themeButtons, m_themeGroupBoxes, true);
+
 	return FALSE;
 }
 
+HBRUSH WinMTRProperties::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)
+{
+	HBRUSH hbr = CDialog::OnCtlColor(pDC, pWnd, nCtlColor);
+	return WinMTRTheme::Instance().HandleCtlColor(pDC, pWnd, nCtlColor, hbr);
+}

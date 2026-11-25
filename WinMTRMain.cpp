@@ -80,7 +80,9 @@ BOOL WinMTRMain::InitInstance()
 	if (m_lpCmdLine && m_lpCmdLine[0] != '\0') {
 		std::string cmdCopy(m_lpCmdLine);
 		cmdCopy.push_back(' ');
-		ParseCommandLineParams(&cmdCopy[0], &mtrDialog);
+		if (!ParseCommandLineParams(&cmdCopy[0], &mtrDialog)) {
+			return FALSE;
+		}
 	}
 
 	int nResponse = mtrDialog.DoModal();
@@ -95,7 +97,7 @@ BOOL WinMTRMain::InitInstance()
 //
 // 
 //*****************************************************************************
-void WinMTRMain::ParseCommandLineParams(LPTSTR cmd, WinMTRDialog *wmtrdlg)
+bool WinMTRMain::ParseCommandLineParams(LPTSTR cmd, WinMTRDialog *wmtrdlg)
 {
 	char value[1024];
 	std::string host_name = "";
@@ -104,7 +106,7 @@ void WinMTRMain::ParseCommandLineParams(LPTSTR cmd, WinMTRDialog *wmtrdlg)
 		WinMTRHelp mtrHelp;
 		m_pMainWnd = &mtrHelp;
 		mtrHelp.DoModal();
-		exit(0);
+		return false;
 	}
 
 	if(GetHostNameParamValue(cmd, host_name)) {
@@ -126,6 +128,15 @@ void WinMTRMain::ParseCommandLineParams(LPTSTR cmd, WinMTRDialog *wmtrdlg)
 		wmtrdlg->SetUseDNS(FALSE);
 		wmtrdlg->hasUseDNSFromCmdLine = true;
 	}
+	if(GetParamValue(cmd, "dark",'d', value)) {
+		wmtrdlg->SetDarkMode(TRUE);
+		wmtrdlg->hasDarkModeFromCmdLine = true;
+	}
+	if(GetParamValue(cmd, "light",'l', value)) {
+		wmtrdlg->SetDarkMode(FALSE);
+		wmtrdlg->hasDarkModeFromCmdLine = true;
+	}
+	return true;
 }
 
 //*****************************************************************************
@@ -133,7 +144,7 @@ void WinMTRMain::ParseCommandLineParams(LPTSTR cmd, WinMTRDialog *wmtrdlg)
 //
 // 
 //*****************************************************************************
-int WinMTRMain::GetParamValue(LPTSTR cmd, char * param, char sparam, char *value)
+int WinMTRMain::GetParamValue(LPTSTR cmd, const char * param, char sparam, char *value)
 {
 	char *p;
 	
@@ -143,14 +154,21 @@ int WinMTRMain::GetParamValue(LPTSTR cmd, char * param, char sparam, char *value
 	sprintf(p_long,"--%s ", param);
 	sprintf(p_short,"-%c ", sparam);
 	
-	if( (p=strstr(cmd, p_long)) ) ;
-	else 
-		p=strstr(cmd, p_short);
+	p = strstr(cmd, p_long);
+	while (p && p != cmd && *(p - 1) != ' ') {
+		p = strstr(p + 1, p_long);
+	}
+	if (!p) {
+		p = strstr(cmd, p_short);
+		while (p && p != cmd && *(p - 1) != ' ') {
+			p = strstr(p + 1, p_short);
+		}
+	}
 
 	if(p == NULL)
 		return 0;
 
-	if(strcmp(param,"numeric")==0) 
+	if(strcmp(param,"numeric")==0 || strcmp(param,"dark")==0 || strcmp(param,"light")==0) 
 		return 1;
 
 	while(*p && *p!=' ')

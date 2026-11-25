@@ -16,8 +16,10 @@
 #define WINMTR_DIALOG_TIMER 250
 #define WM_WINMTR_UPDATE (WM_APP + 1)
 
+#include "afxlinkctrl.h"
 #include "WinMTRStatusBar.h"
 #include "WinMTRNet.h"
+#include "WinMTRTheme.h"
 
 //*****************************************************************************
 // CLASS:  WinMTRDialog
@@ -56,26 +58,30 @@ public:
 		STOPPING_TO_EXIT
 	};
 
-	CButton	m_buttonOptions;
-	CButton	m_buttonExit;
-	CButton	m_buttonStart;
-	CComboBox m_comboHost;
-	CListCtrl	m_listMTR;
+	WinMTRDarkButton	m_buttonOptions;
+	WinMTRDarkButton	m_buttonExit;
+	WinMTRDarkButton	m_buttonStart;
+	CComboBox			m_comboHost;
+	CListCtrl			m_listMTR;
 
-	CStatic	m_staticS;
-	CStatic	m_staticJ;
+	WinMTRDarkGroupBox	m_staticS;
+	WinMTRDarkGroupBox	m_staticJ;
 
-	CButton	m_buttonExpT;
-	CButton	m_buttonExpH;
+	WinMTRDarkButton	m_buttonExpT;
+	WinMTRDarkButton	m_buttonExpH;
+	WinMTRDarkHeaderCtrl m_listHeader;
+	CMFCLinkCtrl		m_linkStatus;
 	
 	int InitMTRNet();
 
 	int DisplayRedraw();
 	void Transit(STATES new_state);
+	void ApplyTheme(bool subclassControls);
 
 	STATES				state;
 	STATE_TRANSITIONS	transition;
-	HANDLE				traceThreadMutex; 
+	HANDLE				traceThreadMutex;
+	HANDLE				hTraceDoneEvent;
 	double				interval;
 	bool				hasIntervalFromCmdLine;
 	int					pingsize;
@@ -85,6 +91,8 @@ public:
 	int					nrLRU;
 	BOOL				useDNS;
 	bool				hasUseDNSFromCmdLine;
+	BOOL				darkMode;
+	bool				hasDarkModeFromCmdLine;
 	WinMTRNet*			wmtrnet;
 	__int32				resolvedTargetAddr;
 	bool				hasResolvedTargetAddr;
@@ -94,6 +102,7 @@ public:
 	void SetPingSize(int ps);
 	void SetMaxLRU(int mlru);
 	void SetUseDNS(BOOL udns);
+	void SetDarkMode(BOOL dm);
 
 protected:
 	virtual void DoDataExchange(CDataExchange* pDX);
@@ -106,6 +115,9 @@ protected:
 	s_nethost m_cachedHosts[MAX_HOPS];
 	int m_cachedCount;
 	bool m_hasCachedDisplay;
+
+	std::vector<WinMTRDarkButton*> m_themeButtons;
+	std::vector<WinMTRDarkGroupBox*> m_themeGroupBoxes;
 
 	virtual BOOL OnInitDialog();
 	afx_msg void OnPaint();
@@ -122,6 +134,8 @@ protected:
 	afx_msg void OnEXPH();
 
 	afx_msg void OnDblclkList(NMHDR* pNMHDR, LRESULT* pResult);
+	afx_msg void OnNMCustomdrawListMtr(NMHDR* pNMHDR, LRESULT* pResult);
+	afx_msg HBRUSH OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor);
 	afx_msg LRESULT OnWinMtrUpdate(WPARAM wParam, LPARAM lParam);
 	
 	DECLARE_MESSAGE_MAP()

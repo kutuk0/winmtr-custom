@@ -113,6 +113,7 @@ private:
 	void	RunThreadedTraceLoop(int address);
 
 	HINSTANCE				hICMP_DLL;
+	TCHAR					icmpDllName[32];
 	HMODULE					hWS2_DLL;
 	bool					ownsWS2_DLL;
 

@@ -141,11 +141,13 @@ struct IcmpSlot {
 struct SlotCleanupParams {
 	std::vector<IcmpSlot*> slots;
 	BOOL (WINAPI *fnCloseHandle)(HANDLE);
+	TCHAR dllName[32];
 };
 
 unsigned __stdcall SlotCleanupThread(void *p)
 {
 	SlotCleanupParams *params = (SlotCleanupParams*)p;
+	HMODULE hDll = LoadLibrary(params->dllName);
 	for (size_t i = 0; i < params->slots.size(); i++) {
 		IcmpSlot *slot = params->slots[i];
 		if (slot->hIcmp && slot->hIcmp != INVALID_HANDLE_VALUE) {
@@ -158,6 +160,9 @@ unsigned __stdcall SlotCleanupThread(void *p)
 		delete slot;
 	}
 	delete params;
+	if (hDll) {
+		FreeLibraryAndExitThread(hDll, 0);
+	}
 	return 0;
 }
 
@@ -229,6 +234,7 @@ WinMTRNet::WinMTRNet(WinMTRDialog *wp)
 	last_remote_addr = 0;
 	hICMP = INVALID_HANDLE_VALUE;
 	hICMP_DLL = NULL;
+	lstrcpyn(icmpDllName, _T("ICMP.DLL"), 32);
 	hWS2_DLL = NULL;
 	ownsWS2_DLL = false;
 	lpfnIcmpCreateFile = NULL;
@@ -250,6 +256,7 @@ WinMTRNet::WinMTRNet(WinMTRDialog *wp)
 	// Prefer IPHLPAPI.DLL (exports IcmpSendEcho2 & IcmpParseReplies on XP+), fallback to ICMP.DLL
 	hICMP_DLL = LoadLibrary(_T("IPHLPAPI.DLL"));
 	if (hICMP_DLL != NULL) {
+		lstrcpyn(icmpDllName, _T("IPHLPAPI.DLL"), 32);
 		lpfnIcmpCreateFile   = (LPFNICMPCREATEFILE)GetProcAddress(hICMP_DLL, "IcmpCreateFile");
 		lpfnIcmpCloseHandle  = (LPFNICMPCLOSEHANDLE)GetProcAddress(hICMP_DLL, "IcmpCloseHandle");
 		lpfnIcmpSendEcho     = (LPFNICMPSENDECHO)GetProcAddress(hICMP_DLL, "IcmpSendEcho");
@@ -268,6 +275,7 @@ WinMTRNet::WinMTRNet(WinMTRDialog *wp)
 			dnsState = new DnsSharedState(this, NULL);
 			return;
 		}
+		lstrcpyn(icmpDllName, _T("ICMP.DLL"), 32);
 		lpfnIcmpCreateFile   = (LPFNICMPCREATEFILE)GetProcAddress(hICMP_DLL, "IcmpCreateFile");
 		lpfnIcmpCloseHandle  = (LPFNICMPCLOSEHANDLE)GetProcAddress(hICMP_DLL, "IcmpCloseHandle");
 		lpfnIcmpSendEcho     = (LPFNICMPSENDECHO)GetProcAddress(hICMP_DLL, "IcmpSendEcho");
@@ -581,11 +589,21 @@ void WinMTRNet::RunAsyncTraceLoop(int address)
 			SlotCleanupParams *params = new SlotCleanupParams;
 			params->slots.swap(stillPending);
 			params->fnCloseHandle = lpfnIcmpCloseHandle;
+			lstrcpyn(params->dllName, icmpDllName, 32);
 			HANDLE hCleanup = (HANDLE)_beginthreadex(NULL, 0, SlotCleanupThread, params, 0, NULL);
 			if (hCleanup) {
 				CloseHandle(hCleanup);
 			} else {
-				SlotCleanupThread(params);
+				for (size_t i = 0; i < params->slots.size(); i++) {
+					IcmpSlot *slot = params->slots[i];
+					if (slot->hIcmp && slot->hIcmp != INVALID_HANDLE_VALUE) {
+						params->fnCloseHandle(slot->hIcmp);
+					}
+					if (slot->hEvent) CloseHandle(slot->hEvent);
+					delete[] slot->repBuf;
+					delete slot;
+				}
+				delete params;
 			}
 		}
 	}
@@ -711,7 +729,8 @@ int WinMTRNet::GetName(int at, char *n)
 	if (host[at].name[0] == '\0') {
 		FormatIPv4(host[at].addr, n, 255);
 	} else {
-		strcpy(n, host[at].name);
+		strncpy(n, host[at].name, 254);
+		n[254] = '\0';
 	}
 	return 0;
 }
@@ -921,8 +940,10 @@ void WinMTRNet::RecordEchoError(int at, const char *errMsg)
 	{
 		ScopedCS lock(&ghCs);
 		host[at].xmit++;
-		strncpy(host[at].name, errMsg, sizeof(host[at].name) - 1);
-		host[at].name[sizeof(host[at].name) - 1] = '\0';
+		if (host[at].addr == 0) {
+			strncpy(host[at].name, errMsg, sizeof(host[at].name) - 1);
+			host[at].name[sizeof(host[at].name) - 1] = '\0';
+		}
 	}
 	NotifyUI(false);
 }

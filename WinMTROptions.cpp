@@ -22,6 +22,7 @@ static char THIS_FILE[] = __FILE__;
 //*****************************************************************************
 BEGIN_MESSAGE_MAP(WinMTROptions, CDialog)
 	ON_BN_CLICKED(ID_LICENSE, OnLicense)
+	ON_WM_CTLCOLOR()
 END_MESSAGE_MAP()
 
 
@@ -32,6 +33,16 @@ END_MESSAGE_MAP()
 //*****************************************************************************
 WinMTROptions::WinMTROptions(CWnd* pParent) : CDialog(WinMTROptions::IDD, pParent)
 {
+	interval = DEFAULT_INTERVAL;
+	pingsize = DEFAULT_PING_SIZE;
+	maxLRU = DEFAULT_MAX_LRU;
+	useDNS = DEFAULT_DNS;
+	darkMode = TRUE;
+}
+
+WinMTROptions::~WinMTROptions()
+{
+	WinMTRTheme::CleanupControlVectors(m_themeButtons, m_themeGroupBoxes);
 }
 
 
@@ -47,6 +58,8 @@ void WinMTROptions::DoDataExchange(CDataExchange* pDX)
 	DDX_Control(pDX, IDC_EDIT_INTERVAL, m_editInterval);
 	DDX_Control(pDX, IDC_EDIT_MAX_LRU, m_editMaxLRU);
 	DDX_Control(pDX, IDC_CHECK_DNS, m_checkDNS);
+	DDX_Control(pDX, IDC_CHECK_DARKMODE, m_checkDarkMode);
+	DDX_Control(pDX, IDC_MFCLINK1, m_linkAppnor);
 }
 
 
@@ -59,9 +72,9 @@ BOOL WinMTROptions::OnInitDialog()
 {
 	CDialog::OnInitDialog();
 	
-	char strtmp[20];
+	char strtmp[32];
 	
-	sprintf(strtmp, "%.1f", interval);
+	sprintf(strtmp, "%.2f", interval);
 	m_editInterval.SetWindowText(strtmp);
 	
 	sprintf(strtmp, "%d", pingsize);
@@ -71,6 +84,10 @@ BOOL WinMTROptions::OnInitDialog()
 	m_editMaxLRU.SetWindowText(strtmp);
 
 	m_checkDNS.SetCheck(useDNS);
+	m_checkDarkMode.SetCheck(darkMode);
+
+	WinMTRTheme::Instance().ApplyDialogTheme(this, m_themeButtons, m_themeGroupBoxes, true);
+	WinMTRTheme::Instance().StyleLinkControl(m_linkAppnor, WinMTRTheme::Instance().BgColor());
 	
 	m_editInterval.SetFocus();
 	return FALSE;
@@ -84,18 +101,36 @@ BOOL WinMTROptions::OnInitDialog()
 //*****************************************************************************
 void WinMTROptions::OnOK() 
 {
-	char tmpstr[20];
+	char tmpstr[32];
 	
 	useDNS = m_checkDNS.GetCheck();
+	darkMode = m_checkDarkMode.GetCheck();
 
-	m_editInterval.GetWindowText(tmpstr, 20);
+	m_editInterval.GetWindowText(tmpstr, sizeof(tmpstr));
 	interval = atof(tmpstr);
+	if (interval <= 0.0) {
+		interval = DEFAULT_INTERVAL;
+	} else if (interval < 0.01) {
+		interval = 0.01;
+	} else if (interval > 3600.0) {
+		interval = 3600.0;
+	}
 
-	m_editSize.GetWindowText(tmpstr, 20);
+	m_editSize.GetWindowText(tmpstr, sizeof(tmpstr));
 	pingsize = atoi(tmpstr);
+	if (pingsize < 1) {
+		pingsize = DEFAULT_PING_SIZE;
+	} else if (pingsize > 8192) {
+		pingsize = 8192;
+	}
 	
-	m_editMaxLRU.GetWindowText(tmpstr, 20);
+	m_editMaxLRU.GetWindowText(tmpstr, sizeof(tmpstr));
 	maxLRU = atoi(tmpstr);
+	if (maxLRU < 0) {
+		maxLRU = 0;
+	} else if (maxLRU > 256) {
+		maxLRU = 256;
+	}
 
 	CDialog::OnOK();
 }
@@ -107,6 +142,12 @@ void WinMTROptions::OnOK()
 //*****************************************************************************
 void WinMTROptions::OnLicense() 
 {
-	WinMTRLicense mtrlicense;
+	WinMTRLicense mtrlicense(this);
 	mtrlicense.DoModal();
+}
+
+HBRUSH WinMTROptions::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)
+{
+	HBRUSH hbr = CDialog::OnCtlColor(pDC, pWnd, nCtlColor);
+	return WinMTRTheme::Instance().HandleCtlColor(pDC, pWnd, nCtlColor, hbr);
 }

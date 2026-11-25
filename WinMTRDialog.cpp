@@ -12,7 +12,6 @@
 #include <iostream>
 #include <sstream>
 #include <string>
-#include "afxlinkctrl.h"
 
 #ifdef _DEBUG
 #define TRACE_MSG(msg)										\
@@ -31,6 +30,24 @@
 static	 char THIS_FILE[] = __FILE__;
 #endif
 
+namespace {
+
+void AppendHtmlEscaped(std::string &dest, const char *src)
+{
+	if (!src) return;
+	for (const char *p = src; *p; ++p) {
+		switch (*p) {
+			case '&':  dest += "&amp;"; break;
+			case '<':  dest += "&lt;"; break;
+			case '>':  dest += "&gt;"; break;
+			case '"':  dest += "&quot;"; break;
+			default:   dest += *p; break;
+		}
+	}
+}
+
+} // namespace
+
 unsigned __stdcall PingThread(void *p);
 
 //*****************************************************************************
@@ -43,6 +60,7 @@ BEGIN_MESSAGE_MAP(WinMTRDialog, CDialog)
 	ON_WM_SIZE()
 	ON_WM_SIZING()
 	ON_WM_QUERYDRAGICON()
+	ON_WM_CTLCOLOR()
 	ON_BN_CLICKED(ID_RESTART, OnRestart)
 	ON_BN_CLICKED(ID_OPTIONS, OnOptions)
 	ON_BN_CLICKED(ID_CTTC, OnCTTC)
@@ -50,6 +68,7 @@ BEGIN_MESSAGE_MAP(WinMTRDialog, CDialog)
 	ON_BN_CLICKED(ID_EXPT, OnEXPT)
 	ON_BN_CLICKED(ID_EXPH, OnEXPH)
 	ON_NOTIFY(NM_DBLCLK, IDC_LIST_MTR, OnDblclkList)
+	ON_NOTIFY(NM_CUSTOMDRAW, IDC_LIST_MTR, &WinMTRDialog::OnNMCustomdrawListMtr)
 	ON_CBN_SELCHANGE(IDC_COMBO_HOST, &WinMTRDialog::OnCbnSelchangeComboHost)
 	ON_CBN_SELENDOK(IDC_COMBO_HOST, &WinMTRDialog::OnCbnSelendokComboHost)
 	ON_CBN_CLOSEUP(IDC_COMBO_HOST, &WinMTRDialog::OnCbnCloseupComboHost)
@@ -74,6 +93,7 @@ WinMTRDialog::WinMTRDialog(CWnd* pParent)
 	m_autostart = 0;
 	msz_defaulthostname[0] = '\0';
 	useDNS = DEFAULT_DNS;
+	darkMode = TRUE;
 	interval = DEFAULT_INTERVAL;
 	pingsize = DEFAULT_PING_SIZE;
 	maxLRU = DEFAULT_MAX_LRU;
@@ -83,6 +103,7 @@ WinMTRDialog::WinMTRDialog(CWnd* pParent)
 	hasPingsizeFromCmdLine = false;
 	hasMaxLRUFromCmdLine = false;
 	hasUseDNSFromCmdLine = false;
+	hasDarkModeFromCmdLine = false;
 
 	resolvedTargetAddr = 0;
 	hasResolvedTargetAddr = false;
@@ -92,13 +113,21 @@ WinMTRDialog::WinMTRDialog(CWnd* pParent)
 	m_hasCachedDisplay = false;
 
 	traceThreadMutex = CreateMutex(NULL, FALSE, NULL);
+	hTraceDoneEvent = CreateEvent(NULL, TRUE, TRUE, NULL);
 	wmtrnet = new WinMTRNet(this);
 }
 
 WinMTRDialog::~WinMTRDialog()
 {
+	WinMTRTheme::CleanupControlVectors(m_themeButtons, m_themeGroupBoxes);
+	if (::IsWindow(m_listHeader.GetSafeHwnd())) {
+		m_listHeader.UnsubclassWindow();
+	}
 	delete wmtrnet;
 	CloseHandle(traceThreadMutex);
+	if (hTraceDoneEvent) {
+		CloseHandle(hTraceDoneEvent);
+	}
 }
 
 //*****************************************************************************
@@ -151,13 +180,12 @@ BOOL WinMTRDialog::OnInitDialog()
 	statusBar.SetIndicators( sbi,1);
 	statusBar.SetPaneInfo(0, statusBar.GetItemID(0),SBPS_STRETCH, NULL );
 	{ // Add appnor URL
-		CMFCLinkCtrl* m_pWndButton = new CMFCLinkCtrl;
-		if (!m_pWndButton->Create(_T("www.appnor.com"), WS_CHILD|WS_VISIBLE|WS_TABSTOP, CRect(0,0,0,0), &statusBar, 1234)) {
+		if (!m_linkStatus.Create(_T("www.appnor.com"), WS_CHILD|WS_VISIBLE|WS_TABSTOP, CRect(0,0,0,0), &statusBar, 1234)) {
 			TRACE(_T("Failed to create button control.\n"));
 			return FALSE;
 		}
 
-		m_pWndButton->SetURL("http://www.appnor.com/?utm_source=winmtr&utm_medium=desktop&utm_campaign=software");
+		m_linkStatus.SetURL("http://www.appnor.com/?utm_source=winmtr&utm_medium=desktop&utm_campaign=software");
 			
 		if(!statusBar.AddPane(1234,1)) {
 			AfxMessageBox(_T("Pane index out of range\nor pane with same ID already exists in the status bar"), MB_ICONERROR);
@@ -165,7 +193,7 @@ BOOL WinMTRDialog::OnInitDialog()
 		}
 			
 		statusBar.SetPaneWidth(statusBar.CommandToIndex(1234), 100);
-		statusBar.AddPaneControl(m_pWndButton, 1234, true);
+		statusBar.AddPaneControl(&m_linkStatus, 1234, FALSE);
 	}
 
 #ifndef LVS_EX_DOUBLEBUFFER
@@ -176,6 +204,11 @@ BOOL WinMTRDialog::OnInitDialog()
 
 	for(int i = 0; i< MTR_NR_COLS; i++)
 		m_listMTR.InsertColumn(i, MTR_COLS[i], LVCFMT_LEFT, MTR_COL_LENGTH[i] , -1);
+
+	CHeaderCtrl *pHdr = m_listMTR.GetHeaderCtrl();
+	if (pHdr && ::IsWindow(pHdr->GetSafeHwnd())) {
+		m_listHeader.SubclassWindow(pHdr->GetSafeHwnd());
+	}
    
 	m_comboHost.SetFocus();
 
@@ -215,6 +248,7 @@ BOOL WinMTRDialog::OnInitDialog()
 	RepositionBars(AFX_IDW_CONTROLBAR_FIRST, AFX_IDW_CONTROLBAR_LAST, 0);
 
 	InitRegistry();
+	ApplyTheme(true);
 
 	if (m_autostart) {
 		m_comboHost.SetWindowText(msz_defaulthostname);
@@ -222,6 +256,31 @@ BOOL WinMTRDialog::OnInitDialog()
 	}
 
 	return FALSE;
+}
+
+void WinMTRDialog::ApplyTheme(bool subclassControls)
+{
+	WinMTRTheme &theme = WinMTRTheme::Instance();
+	theme.SetDarkMode(darkMode != FALSE);
+
+	theme.ApplyDialogTheme(this, m_themeButtons, m_themeGroupBoxes, subclassControls);
+
+	m_buttonOptions.SetDarkMode(theme.IsDarkMode());
+	m_buttonExit.SetDarkMode(theme.IsDarkMode());
+	m_buttonStart.SetDarkMode(theme.IsDarkMode());
+	m_buttonExpT.SetDarkMode(theme.IsDarkMode());
+	m_buttonExpH.SetDarkMode(theme.IsDarkMode());
+	m_staticS.SetDarkMode(theme.IsDarkMode());
+	m_staticJ.SetDarkMode(theme.IsDarkMode());
+	m_listHeader.SetDarkMode(theme.IsDarkMode());
+
+	m_listMTR.SetBkColor(theme.ListBgColor());
+	m_listMTR.SetTextBkColor(theme.ListBgColor());
+	m_listMTR.SetTextColor(theme.TextColor());
+	m_listMTR.Invalidate(TRUE);
+
+	theme.StyleLinkControl(m_linkStatus, theme.StatusBgColor());
+	statusBar.Invalidate(TRUE);
 }
 
 //*****************************************************************************
@@ -270,7 +329,11 @@ BOOL WinMTRDialog::InitRegistry()
 		tmp_dword = pingsize;
 		RegSetValueEx(hKey_v,"PingSize", 0, REG_DWORD, (const unsigned char *)&tmp_dword, sizeof(DWORD));
 	} else {
-		if(!hasPingsizeFromCmdLine) pingsize = tmp_dword;
+		if(!hasPingsizeFromCmdLine) {
+			pingsize = (int)tmp_dword;
+			if (pingsize < 1) pingsize = DEFAULT_PING_SIZE;
+			else if (pingsize > 8192) pingsize = 8192;
+		}
 	}
 	
 	value_size = sizeof(tmp_dword);
@@ -278,7 +341,11 @@ BOOL WinMTRDialog::InitRegistry()
 		tmp_dword = maxLRU;
 		RegSetValueEx(hKey_v,"MaxLRU", 0, REG_DWORD, (const unsigned char *)&tmp_dword, sizeof(DWORD));
 	} else {
-		if(!hasMaxLRUFromCmdLine) maxLRU = tmp_dword;
+		if(!hasMaxLRUFromCmdLine) {
+			maxLRU = (int)tmp_dword;
+			if (maxLRU < 0) maxLRU = 0;
+			else if (maxLRU > 256) maxLRU = 256;
+		}
 	}
 	
 	value_size = sizeof(tmp_dword);
@@ -286,7 +353,7 @@ BOOL WinMTRDialog::InitRegistry()
 		tmp_dword = useDNS ? 1 : 0;
 		RegSetValueEx(hKey_v,"UseDNS", 0, REG_DWORD, (const unsigned char *)&tmp_dword, sizeof(DWORD));
 	} else {
-		if(!hasUseDNSFromCmdLine) useDNS = (BOOL)tmp_dword;
+		if(!hasUseDNSFromCmdLine) useDNS = (tmp_dword != 0) ? TRUE : FALSE;
 	}
 
 	value_size = sizeof(tmp_dword);
@@ -294,7 +361,20 @@ BOOL WinMTRDialog::InitRegistry()
 		tmp_dword = (DWORD)(interval * 1000);
 		RegSetValueEx(hKey_v,"Interval", 0, REG_DWORD, (const unsigned char *)&tmp_dword, sizeof(DWORD));
 	} else {
-		if(!hasIntervalFromCmdLine) interval = (float)tmp_dword / 1000.0;
+		if(!hasIntervalFromCmdLine) {
+			interval = (double)tmp_dword / 1000.0;
+			if (interval <= 0.0) interval = DEFAULT_INTERVAL;
+			else if (interval < 0.01) interval = 0.01;
+			else if (interval > 3600.0) interval = 3600.0;
+		}
+	}
+
+	value_size = sizeof(tmp_dword);
+	if(RegQueryValueEx(hKey_v, "DarkMode", 0, NULL, (unsigned char *)&tmp_dword, &value_size) != ERROR_SUCCESS) {
+		tmp_dword = darkMode ? 1 : 0;
+		RegSetValueEx(hKey_v,"DarkMode", 0, REG_DWORD, (const unsigned char *)&tmp_dword, sizeof(DWORD));
+	} else {
+		if(!hasDarkModeFromCmdLine) darkMode = (tmp_dword != 0) ? TRUE : FALSE;
 	}
 
 	RegCloseKey(hKey_v);
@@ -324,13 +404,17 @@ BOOL WinMTRDialog::InitRegistry()
 	} else {
 		char key_name[20];
 		unsigned char str_host[255];
-		nrLRU = tmp_dword;
+		nrLRU = (int)tmp_dword;
+		if (nrLRU < 0) nrLRU = 0;
+		if (nrLRU > maxLRU) nrLRU = maxLRU;
 		for(int i=0;i<maxLRU;i++) {
 			sprintf(key_name,"Host%d", i+1);
 			value_size = sizeof(str_host) - 1;
 			if(RegQueryValueEx(hKey_v, key_name, 0, NULL, str_host, &value_size) == ERROR_SUCCESS) {
 				str_host[value_size] = '\0';
-				m_comboHost.AddString((LPCSTR)str_host);
+				if (str_host[0] != '\0') {
+					m_comboHost.AddString((LPCSTR)str_host);
+				}
 			}
 		}
 	}
@@ -371,10 +455,21 @@ void WinMTRDialog::OnSizing(UINT fwSide, LPRECT pRect)
 void WinMTRDialog::OnSize(UINT nType, int cx, int cy)
 {
 	CDialog::OnSize(nType, cx, cy);
+	if (nType == SIZE_MINIMIZED) {
+		return;
+	}
+
 	CRect r;
 	GetClientRect(&r);
-	CRect lb;
+	if (r.Width() <= 0 || r.Height() <= 0) {
+		return;
+	}
 
+	CRect rcAvail;
+	RepositionBars(AFX_IDW_CONTROLBAR_FIRST, AFX_IDW_CONTROLBAR_LAST,
+				   0, reposQuery, rcAvail);
+
+	CRect lb;
 	HDWP hdwp = ::BeginDeferWindowPos(6);
 	
 	if (::IsWindow(m_staticS.m_hWnd)) {
@@ -409,18 +504,16 @@ void WinMTRDialog::OnSize(UINT nType, int cx, int cy)
 	if (::IsWindow(m_listMTR.m_hWnd)) {
 		m_listMTR.GetWindowRect(&lb);
 		ScreenToClient(&lb);
-		if (hdwp) hdwp = ::DeferWindowPos(hdwp, m_listMTR.m_hWnd, NULL, lb.TopLeft().x, lb.TopLeft().y, r.Width() - 21, r.Height() - lb.top - 25, SWP_NOMOVE | SWP_NOZORDER);
+		int listHeight = (rcAvail.Height() > 0) ? (rcAvail.bottom - lb.top - 7) : (r.Height() - lb.top - 25);
+		if (listHeight < 40) listHeight = 40;
+		if (hdwp) hdwp = ::DeferWindowPos(hdwp, m_listMTR.m_hWnd, NULL, lb.TopLeft().x, lb.TopLeft().y, r.Width() - 21, listHeight, SWP_NOMOVE | SWP_NOZORDER);
 	}
 
 	if (hdwp) {
 		::EndDeferWindowPos(hdwp);
 	}
 
-	RepositionBars(AFX_IDW_CONTROLBAR_FIRST, AFX_IDW_CONTROLBAR_LAST,
-				   0, reposQuery, r);
-
 	RepositionBars(AFX_IDW_CONTROLBAR_FIRST, AFX_IDW_CONTROLBAR_LAST, 0);
-
 }
 
 
@@ -464,19 +557,78 @@ HCURSOR WinMTRDialog::OnQueryDragIcon()
 }
 
 
+HBRUSH WinMTRDialog::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)
+{
+	HBRUSH hbr = CDialog::OnCtlColor(pDC, pWnd, nCtlColor);
+	return WinMTRTheme::Instance().HandleCtlColor(pDC, pWnd, nCtlColor, hbr);
+}
+
+
+void WinMTRDialog::OnNMCustomdrawListMtr(NMHDR* pNMHDR, LRESULT* pResult)
+{
+	LPNMLVCUSTOMDRAW lplvcd = reinterpret_cast<LPNMLVCUSTOMDRAW>(pNMHDR);
+	const WinMTRTheme &theme = WinMTRTheme::Instance();
+
+	switch (lplvcd->nmcd.dwDrawStage) {
+		case CDDS_PREPAINT:
+			*pResult = CDRF_NOTIFYITEMDRAW;
+			return;
+
+		case CDDS_ITEMPREPAINT:
+			*pResult = CDRF_NOTIFYSUBITEMDRAW;
+			return;
+
+		case CDDS_ITEMPREPAINT | CDDS_SUBITEM:
+		{
+			int row = (int)lplvcd->nmcd.dwItemSpec;
+			int col = lplvcd->iSubItem;
+			bool selected = (m_listMTR.GetItemState(row, LVIS_SELECTED) & LVIS_SELECTED) != 0;
+
+			if (selected) {
+				lplvcd->clrTextBk = theme.ListSelBgColor();
+				lplvcd->clrText   = theme.IsDarkMode() ? RGB(255, 255, 255) : GetSysColor(COLOR_HIGHLIGHTTEXT);
+			} else {
+				lplvcd->clrTextBk = ((row % 2) == 1) ? theme.ListAltBgColor() : theme.ListBgColor();
+				lplvcd->clrText   = theme.TextColor();
+
+				// Subtle packet-loss highlighting in the Loss % column
+				if (col == 2 && row >= 0 && row < m_cachedCount) {
+					const s_nethost &h = m_cachedHosts[row];
+					if (h.xmit > 0) {
+						int pct = 100 - (100 * h.returned / h.xmit);
+						if (pct >= 100) {
+							lplvcd->clrText = theme.IsDarkMode() ? RGB(240, 105, 105) : RGB(190, 30, 30);
+						} else if (pct > 0) {
+							lplvcd->clrText = theme.IsDarkMode() ? RGB(245, 185, 66) : RGB(175, 105, 0);
+						}
+					}
+				}
+			}
+			*pResult = CDRF_NEWFONT;
+			return;
+		}
+	}
+
+	*pResult = CDRF_DODEFAULT;
+}
+
+
 //*****************************************************************************
 // WinMTRDialog::OnDblclkList
 //
 //*****************************************************************************
 void WinMTRDialog::OnDblclkList(NMHDR* pNMHDR, LRESULT* pResult)
 {
+	(void)pNMHDR;
 	*pResult = 0;
 
-	if(state == TRACING) {
+	if ((state == TRACING || state == IDLE) && m_listMTR.GetItemCount() > 0) {
 		
 		POSITION pos = m_listMTR.GetFirstSelectedItemPosition();
 		if(pos!=NULL) {
 			int nItem = m_listMTR.GetNextSelectedItem(pos);
+			if (nItem < 0 || nItem >= MAX_HOPS) return;
+
 			WinMTRProperties wmtrprop;
 
 			s_nethost h;
@@ -540,6 +692,8 @@ void WinMTRDialog::SetHostName(const char *host)
 //*****************************************************************************
 void WinMTRDialog::SetPingSize(int ps)
 {
+	if (ps < 1) ps = DEFAULT_PING_SIZE;
+	else if (ps > 8192) ps = 8192;
 	pingsize = ps;
 }
 
@@ -549,6 +703,8 @@ void WinMTRDialog::SetPingSize(int ps)
 //*****************************************************************************
 void WinMTRDialog::SetMaxLRU(int mlru)
 {
+	if (mlru < 0) mlru = 0;
+	else if (mlru > 256) mlru = 256;
 	maxLRU = mlru;
 }
 
@@ -559,7 +715,10 @@ void WinMTRDialog::SetMaxLRU(int mlru)
 //*****************************************************************************
 void WinMTRDialog::SetInterval(float i)
 {
-	interval = i;
+	if (i <= 0.0f) interval = DEFAULT_INTERVAL;
+	else if (i < 0.01f) interval = 0.01;
+	else if (i > 3600.0f) interval = 3600.0;
+	else interval = i;
 }
 
 //*****************************************************************************
@@ -569,6 +728,11 @@ void WinMTRDialog::SetInterval(float i)
 void WinMTRDialog::SetUseDNS(BOOL udns)
 {
 	useDNS = udns;
+}
+
+void WinMTRDialog::SetDarkMode(BOOL dm)
+{
+	darkMode = dm;
 }
 
 
@@ -582,7 +746,8 @@ void WinMTRDialog::SetUseDNS(BOOL udns)
 void WinMTRDialog::OnRestart() 
 {
 	// If clear history is selected, just clear the registry and listbox and return
-	if(m_comboHost.GetCurSel() == m_comboHost.GetCount() - 1) {
+	int curSel = m_comboHost.GetCurSel();
+	if(curSel != CB_ERR && curSel == m_comboHost.GetCount() - 1) {
 		ClearHistory();
 		return;
 	}
@@ -607,8 +772,10 @@ void WinMTRDialog::OnRestart()
 	if(state == IDLE) {
 
 		if(InitMTRNet()) {
-			if(m_comboHost.FindString(-1, sHost) == CB_ERR) {
-				m_comboHost.InsertString(m_comboHost.GetCount() - 1,sHost);
+			if(maxLRU > 0 && m_comboHost.FindStringExact(-1, sHost) == CB_ERR) {
+				int insertPos = m_comboHost.GetCount() - 1;
+				if (insertPos < 0) insertPos = 0;
+				m_comboHost.InsertString(insertPos, sHost);
 
 				HKEY hKey = NULL;
 				DWORD tmp_dword;
@@ -643,12 +810,13 @@ void WinMTRDialog::OnRestart()
 //*****************************************************************************
 void WinMTRDialog::OnOptions() 
 {
-	WinMTROptions optDlg;
+	WinMTROptions optDlg(this);
 
 	optDlg.SetPingSize(pingsize);
 	optDlg.SetInterval(interval);
 	optDlg.SetMaxLRU(maxLRU);
 	optDlg.SetUseDNS(useDNS);
+	optDlg.SetDarkMode(darkMode);
 
 	if(IDOK == optDlg.DoModal()) {
 
@@ -656,6 +824,7 @@ void WinMTRDialog::OnOptions()
 		interval = optDlg.GetInterval();
 		maxLRU = optDlg.GetMaxLRU();
 		useDNS = optDlg.GetUseDNS();
+		BOOL newDarkMode = optDlg.GetDarkMode();
 
 		HKEY hKey = NULL;
 		DWORD tmp_dword;
@@ -672,12 +841,14 @@ void WinMTRDialog::OnOptions()
 			RegSetValueEx(hKey,"UseDNS", 0, REG_DWORD, (const unsigned char *)&tmp_dword, sizeof(DWORD));
 			tmp_dword = (DWORD)(interval * 1000);
 			RegSetValueEx(hKey,"Interval", 0, REG_DWORD, (const unsigned char *)&tmp_dword, sizeof(DWORD));
+			tmp_dword = newDarkMode ? 1 : 0;
+			RegSetValueEx(hKey,"DarkMode", 0, REG_DWORD, (const unsigned char *)&tmp_dword, sizeof(DWORD));
 			RegCloseKey(hKey);
 		}
-		if(maxLRU<nrLRU) {
+		if(maxLRU < nrLRU) {
 			r = RegOpenKeyEx(HKEY_CURRENT_USER, "Software\\WinMTR\\LRU", 0, KEY_ALL_ACCESS, &hKey);
 			if (r == ERROR_SUCCESS) {
-				for(int i = maxLRU; i<=nrLRU; i++) {
+				for(int i = maxLRU + 1; i<=nrLRU; i++) {
 						sprintf(key_name, "Host%d", i);
 						RegDeleteValue(hKey,key_name);
 				}
@@ -686,6 +857,11 @@ void WinMTRDialog::OnOptions()
 				RegSetValueEx(hKey,"NrLRU", 0, REG_DWORD, (const unsigned char *)&tmp_dword, sizeof(DWORD));
 				RegCloseKey(hKey);
 			}
+		}
+
+		if (newDarkMode != darkMode) {
+			darkMode = newDarkMode;
+			ApplyTheme(false);
 		}
 	}
 }
@@ -745,7 +921,7 @@ void WinMTRDialog::BuildHtmlReport(CString &out) const
 	report += "<p align=\"center\"> <table border=\"1\" align=\"center\">\r\n";
 	report += "<tr><td>Host</td> <td>%</td> <td>Sent</td> <td>Recv</td> <td>Best</td> <td>Avrg</td> <td>Wrst</td> <td>Last</td></tr>\r\n";
 
-	char buf[255], line[512];
+	char buf[255], line[256];
 	for (int i = 0; i < nh; i++) {
 		if (hosts[i].name[0] != '\0') {
 			strncpy(buf, hosts[i].name, sizeof(buf) - 1);
@@ -756,8 +932,10 @@ void WinMTRDialog::BuildHtmlReport(CString &out) const
 		}
 		int pct = (hosts[i].xmit == 0) ? 0 : (100 - (100 * hosts[i].returned / hosts[i].xmit));
 		int avg = (hosts[i].returned == 0) ? 0 : (int)(hosts[i].total / (unsigned long)hosts[i].returned);
-		_snprintf(line, sizeof(line), "<tr><td>%s</td> <td>%4d</td> <td>%4d</td> <td>%4d</td> <td>%4d</td> <td>%4d</td> <td>%4d</td> <td>%4d</td></tr>\r\n",
-			buf, pct, hosts[i].xmit, hosts[i].returned, hosts[i].best, avg, hosts[i].worst, hosts[i].last);
+		report += "<tr><td>";
+		AppendHtmlEscaped(report, buf);
+		_snprintf(line, sizeof(line), "</td> <td>%4d</td> <td>%4d</td> <td>%4d</td> <td>%4d</td> <td>%4d</td> <td>%4d</td> <td>%4d</td></tr>\r\n",
+			pct, hosts[i].xmit, hosts[i].returned, hosts[i].best, avg, hosts[i].worst, hosts[i].last);
 		line[sizeof(line) - 1] = '\0';
 		report += line;
 	}
@@ -779,7 +957,9 @@ void WinMTRDialog::CopyStringToClipboard(const CString &source)
 		if (buffer) {
 			memcpy(buffer, (LPCTSTR)source, source.GetLength() + 1);
 			GlobalUnlock(clipbuffer);
-			SetClipboardData(CF_TEXT, clipbuffer);
+			if (!SetClipboardData(CF_TEXT, clipbuffer)) {
+				GlobalFree(clipbuffer);
+			}
 		} else {
 			GlobalFree(clipbuffer);
 		}
@@ -825,7 +1005,7 @@ void WinMTRDialog::OnEXPT()
 	CFileDialog dlg(FALSE,
                    _T("TXT"),
                    NULL,
-                   OFN_HIDEREADONLY | OFN_EXPLORER,
+                   OFN_HIDEREADONLY | OFN_EXPLORER | OFN_OVERWRITEPROMPT,
                    szFilter,
                    this);
 	if(dlg.DoModal() == IDOK) {
@@ -834,8 +1014,13 @@ void WinMTRDialog::OnEXPT()
 
 		FILE *fp = fopen(dlg.GetPathName(), "wt");
 		if(fp != NULL) {
-			fwrite((LPCTSTR)report, 1, report.GetLength(), fp);
+			size_t written = fwrite((LPCTSTR)report, 1, report.GetLength(), fp);
 			fclose(fp);
+			if (written != (size_t)report.GetLength()) {
+				AfxMessageBox(_T("Failed to write complete export file."), MB_ICONERROR);
+			}
+		} else {
+			AfxMessageBox(_T("Unable to open file for writing."), MB_ICONERROR);
 		}
 	}
 }
@@ -853,7 +1038,7 @@ void WinMTRDialog::OnEXPH()
    CFileDialog dlg(FALSE,
                    _T("HTML"),
                    NULL,
-                   OFN_HIDEREADONLY | OFN_EXPLORER,
+                   OFN_HIDEREADONLY | OFN_EXPLORER | OFN_OVERWRITEPROMPT,
                    szFilter,
                    this);
 
@@ -863,15 +1048,20 @@ void WinMTRDialog::OnEXPH()
 
 		FILE *fp = fopen(dlg.GetPathName(), "wt");
 		if(fp != NULL) {
-			fwrite((LPCTSTR)report, 1, report.GetLength(), fp);
+			size_t written = fwrite((LPCTSTR)report, 1, report.GetLength(), fp);
 			fclose(fp);
+			if (written != (size_t)report.GetLength()) {
+				AfxMessageBox(_T("Failed to write complete HTML export file."), MB_ICONERROR);
+			}
+		} else {
+			AfxMessageBox(_T("Unable to open HTML file for writing."), MB_ICONERROR);
 		}
 	}
 }
 
 
 //*****************************************************************************
-// WinMTRDialog::WinMTRDialog
+// WinMTRDialog::OnCancel
 //
 // 
 //*****************************************************************************
@@ -1101,6 +1291,9 @@ unsigned __stdcall PingThread(void *p)
 	wmtrdlg->wmtrnet->DoTrace(traddr);
 
 	ReleaseMutex(wmtrdlg->traceThreadMutex);
+	if (wmtrdlg->hTraceDoneEvent) {
+		SetEvent(wmtrdlg->hTraceDoneEvent);
+	}
 	if (::IsWindow(wmtrdlg->m_hWnd)) {
 		::PostMessage(wmtrdlg->m_hWnd, WM_WINMTR_UPDATE, 1, 0);
 	}
@@ -1144,7 +1337,8 @@ void WinMTRDialog::OnCbnSelendokComboHost()
 
 void WinMTRDialog::OnCbnCloseupComboHost()
 {
-	if(m_comboHost.GetCurSel() == m_comboHost.GetCount() - 1) {
+	int curSel = m_comboHost.GetCurSel();
+	if(curSel != CB_ERR && curSel == m_comboHost.GetCount() - 1) {
 		ClearHistory();
 	}
 }
@@ -1226,9 +1420,14 @@ void WinMTRDialog::Transit(STATES new_state)
 			m_comboHost.EnableWindow(FALSE);
 			m_buttonOptions.EnableWindow(FALSE);
 			statusBar.SetPaneText(0, "Double click on host name for more information.");
+			if (hTraceDoneEvent) {
+				ResetEvent(hTraceDoneEvent);
+			}
 			HANDLE hPingThread = (HANDLE)_beginthreadex(NULL, 0, PingThread, this, 0, NULL);
 			if (hPingThread != NULL) {
 				CloseHandle(hPingThread);
+			} else if (hTraceDoneEvent) {
+				SetEvent(hTraceDoneEvent);
 			}
 			m_buttonStart.EnableWindow(TRUE);
 		}
@@ -1284,8 +1483,7 @@ LRESULT WinMTRDialog::OnWinMtrUpdate(WPARAM wParam, LPARAM lParam)
 {
 	(void)lParam;
 	if (wParam == 1) {
-		if (WaitForSingleObject(traceThreadMutex, 0) == WAIT_OBJECT_0) {
-			ReleaseMutex(traceThreadMutex);
+		if (!hTraceDoneEvent || WaitForSingleObject(hTraceDoneEvent, 0) == WAIT_OBJECT_0) {
 			if (state == EXIT) {
 				OnOK();
 			} else {
@@ -1306,18 +1504,18 @@ void WinMTRDialog::OnTimer(UINT_PTR nIDEvent)
 	static unsigned int call_count = 0;
 	call_count += 1;
 
-	if(state == EXIT && WaitForSingleObject(traceThreadMutex, 0) == WAIT_OBJECT_0) {
-		ReleaseMutex(traceThreadMutex);
+	bool traceFinished = (!hTraceDoneEvent || WaitForSingleObject(hTraceDoneEvent, 0) == WAIT_OBJECT_0);
+
+	if (state == EXIT && traceFinished) {
 		OnOK();
 		return;
 	}
 
-	if( WaitForSingleObject(traceThreadMutex, 0) == WAIT_OBJECT_0 ) {
-		ReleaseMutex(traceThreadMutex);
+	if (traceFinished) {
 		Transit(IDLE);
-	} else if(call_count % 4 == 0) {
-		if( state == TRACING) Transit(TRACING);
-		else if( state == STOPPING) Transit(STOPPING);
+	} else if (call_count % 4 == 0) {
+		if (state == TRACING) Transit(TRACING);
+		else if (state == STOPPING) Transit(STOPPING);
 	}
 
 	CDialog::OnTimer(nIDEvent);

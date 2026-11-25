@@ -362,6 +362,7 @@ Public License instead of this License."};
 // 
 //*****************************************************************************
 BEGIN_MESSAGE_MAP(WinMTRLicense, CDialog)
+	ON_WM_CTLCOLOR()
 END_MESSAGE_MAP()
 
 
@@ -374,6 +375,11 @@ WinMTRLicense::WinMTRLicense(CWnd* pParent) : CDialog(WinMTRLicense::IDD, pParen
 {
 }
 
+WinMTRLicense::~WinMTRLicense()
+{
+	WinMTRTheme::CleanupControlVectors(m_themeButtons, m_themeGroupBoxes);
+}
+
 
 //*****************************************************************************
 // WinMTRLicense::DoDataExchange
@@ -383,6 +389,7 @@ WinMTRLicense::WinMTRLicense(CWnd* pParent) : CDialog(WinMTRLicense::IDD, pParen
 void WinMTRLicense::DoDataExchange(CDataExchange* pDX)
 {
 	CDialog::DoDataExchange(pDX);
+	DDX_Control(pDX, IDC_MFCLINK1, m_linkLicense);
 }
 
 
@@ -394,12 +401,14 @@ void WinMTRLicense::DoDataExchange(CDataExchange* pDX)
 BOOL WinMTRLicense::OnInitDialog() 
 {
 	CDialog::OnInitDialog();
-	/*
-	m_editLicense.SetSel(-1, -1);
-	m_editLicense.ReplaceSel(LICENCE_TEXT_1);
-	m_editLicense.SetSel(-1, -1);
-	m_editLicense.ReplaceSel(LICENCE_TEXT_2);
-	*/
+	WinMTRTheme::Instance().ApplyDialogTheme(this, m_themeButtons, m_themeGroupBoxes, true);
+	WinMTRTheme::Instance().StyleLinkControl(m_linkLicense, WinMTRTheme::Instance().BgColor());
 	return FALSE;
+}
+
+HBRUSH WinMTRLicense::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)
+{
+	HBRUSH hbr = CDialog::OnCtlColor(pDC, pWnd, nCtlColor);
+	return WinMTRTheme::Instance().HandleCtlColor(pDC, pWnd, nCtlColor, hbr);
 }
 

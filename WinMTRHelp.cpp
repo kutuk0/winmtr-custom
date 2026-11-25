@@ -18,24 +18,39 @@ WinMTRHelp::WinMTRHelp(CWnd* pParent /*=NULL*/)
 
 WinMTRHelp::~WinMTRHelp()
 {
+	WinMTRTheme::CleanupControlVectors(m_themeButtons, m_themeGroupBoxes);
 }
 
 void WinMTRHelp::DoDataExchange(CDataExchange* pDX)
 {
 	CDialog::DoDataExchange(pDX);
+	DDX_Control(pDX, IDC_MFCLINK1, m_linkHelp);
 }
 
 
 BEGIN_MESSAGE_MAP(WinMTRHelp, CDialog)
 	ON_BN_CLICKED(IDOK, &WinMTRHelp::OnBnClickedOk)
+	ON_WM_CTLCOLOR()
 END_MESSAGE_MAP()
 
 
 // WinMTRHelp message handlers
 
+BOOL WinMTRHelp::OnInitDialog()
+{
+	CDialog::OnInitDialog();
+	WinMTRTheme::Instance().ApplyDialogTheme(this, m_themeButtons, m_themeGroupBoxes, true);
+	WinMTRTheme::Instance().StyleLinkControl(m_linkHelp, WinMTRTheme::Instance().BgColor());
+	return TRUE;
+}
+
+HBRUSH WinMTRHelp::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)
+{
+	HBRUSH hbr = CDialog::OnCtlColor(pDC, pWnd, nCtlColor);
+	return WinMTRTheme::Instance().HandleCtlColor(pDC, pWnd, nCtlColor, hbr);
+}
 
 void WinMTRHelp::OnBnClickedOk()
 {
-	// TODO: Add your control notification handler code here
 	CDialog::OnOK();
 }
