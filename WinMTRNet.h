@@ -31,7 +31,7 @@ struct s_nethost {
   __int32 addr;		// IP as a decimal, big endian
   int xmit;			// number of PING packets sent
   int returned;		// number of ICMP echo replies received
-  unsigned long total;	// total time
+  unsigned __int64 total;	// total time (64-bit to prevent overflow on long traces)
   int last;				// last time
   int best;				// best time
   int worst;			// worst time
@@ -83,12 +83,14 @@ public:
 	void	AddReturned(int at);
 	void	AddXmit(int at);
 
-	void	RecordEchoReply(int at, int rtt, __int32 addr);
+	void	RecordEchoReply(int at, int rtt, __int32 addr, bool isEchoReply = false);
 	void	RecordEchoError(int at, const char *errMsg);
 	void	RecordTimeout(int at);
 	void	NotifyUI(bool immediate = false);
 
 	static void FormatIPv4(__int32 netAddr, char *buf, size_t bufSize);
+	static int  CalcLossPercent(int xmit, int returned);
+	static int  CalcAvgMs(unsigned __int64 total, int returned);
 
 	WinMTRDialog			*wmtrdlg;
 	__int32					last_remote_addr;
@@ -119,6 +121,7 @@ private:
 
 	struct s_nethost		host[MAX_HOPS > MaxHost ? MAX_HOPS : MaxHost];
 	bool					dnsQueried[MaxHost];
+	bool					reachedDest[MaxHost];
 	CRITICAL_SECTION		ghCs;
 	DnsSharedState			*dnsState;
 	volatile LONG			lastNotifyTick;

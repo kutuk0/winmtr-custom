@@ -29,6 +29,8 @@
 #endif
 
 typedef int (WSAAPI *LPFNGETNAMEINFO)(const struct sockaddr*, int, char*, DWORD, char*, DWORD, int);
+typedef UINT (WINAPI *LPFNTIMEBEGINPERIOD)(UINT);
+typedef UINT (WINAPI *LPFNTIMEENDPERIOD)(UINT);
 
 namespace {
 
@@ -44,6 +46,34 @@ private:
 	CRITICAL_SECTION *cs_;
 	ScopedCS(const ScopedCS&);
 	ScopedCS& operator=(const ScopedCS&);
+};
+
+class ScopedTimerResolution {
+public:
+	ScopedTimerResolution() : m_hWinmm(NULL), m_fnEnd(NULL), m_active(false) {
+		m_hWinmm = LoadLibrary(_T("winmm.dll"));
+		if (m_hWinmm) {
+			LPFNTIMEBEGINPERIOD fnBegin = (LPFNTIMEBEGINPERIOD)GetProcAddress(m_hWinmm, "timeBeginPeriod");
+			m_fnEnd = (LPFNTIMEENDPERIOD)GetProcAddress(m_hWinmm, "timeEndPeriod");
+			if (fnBegin && m_fnEnd && fnBegin(1) == 0) {
+				m_active = true;
+			}
+		}
+	}
+	~ScopedTimerResolution() {
+		if (m_active && m_fnEnd) {
+			m_fnEnd(1);
+		}
+		if (m_hWinmm) {
+			FreeLibrary(m_hWinmm);
+		}
+	}
+private:
+	HMODULE m_hWinmm;
+	LPFNTIMEENDPERIOD m_fnEnd;
+	bool m_active;
+	ScopedTimerResolution(const ScopedTimerResolution&);
+	ScopedTimerResolution& operator=(const ScopedTimerResolution&);
 };
 
 struct DnsCacheEntry {
@@ -128,14 +158,19 @@ const char* GetIcmpErrorMessage(ULONG status)
 	}
 }
 
+bool IsNonTimeoutIcmpStatusError(DWORD status)
+{
+	return (status >= IP_STATUS_BASE && status <= IP_GENERAL_FAILURE && status != IP_REQ_TIMED_OUT);
+}
+
 struct IcmpSlot {
 	HANDLE hIcmp;
 	HANDLE hEvent;
 	char *repBuf;
 	DWORD repSize;
+	DWORD lastSendTick;
 	DWORD nextSendTick;
 	bool inFlight;
-	bool hasSentOnce;
 };
 
 struct SlotCleanupParams {
@@ -223,6 +258,24 @@ void WinMTRNet::FormatIPv4(__int32 netAddr, char *buf, size_t bufSize)
 		(unsigned int)((hostOrder >> 8) & 0xff),
 		(unsigned int)(hostOrder & 0xff));
 	buf[bufSize - 1] = '\0';
+}
+
+int WinMTRNet::CalcLossPercent(int xmit, int returned)
+{
+	if (xmit <= 0) return 0;
+	if (returned >= xmit) return 0;
+	if (returned <= 0) return 100;
+	__int64 lost = (__int64)xmit - (__int64)returned;
+	int pct = (int)((lost * 100 + xmit / 2) / xmit);
+	if (pct < 1) pct = 1;
+	if (pct > 100) pct = 100;
+	return pct;
+}
+
+int WinMTRNet::CalcAvgMs(unsigned __int64 total, int returned)
+{
+	if (returned <= 0) return 0;
+	return (int)((total + (unsigned __int64)(returned / 2)) / (unsigned __int64)returned);
 }
 
 WinMTRNet::WinMTRNet(WinMTRDialog *wp)
@@ -357,11 +410,16 @@ void WinMTRNet::ResetHops()
 		host[i].worst = 0;
 		host[i].name[0] = '\0';
 		dnsQueried[i] = false;
+		reachedDest[i] = false;
 	}
 }
 
 void WinMTRNet::DoTrace(int address)
 {
+	if (!initialized || address == 0) {
+		return;
+	}
+
 	InterlockedIncrement(&traceGeneration);
 	if (hStopEvent) {
 		ResetEvent(hStopEvent);
@@ -369,6 +427,8 @@ void WinMTRNet::DoTrace(int address)
 	tracing = true;
 	ResetHops();
 	last_remote_addr = address;
+
+	ScopedTimerResolution timerRes;
 
 	if (lpfnIcmpSendEcho2 && lpfnIcmpParseReplies) {
 		RunAsyncTraceLoop(address);
@@ -386,12 +446,17 @@ void WinMTRNet::RunAsyncTraceLoop(int address)
 	char achReqData[8192];
 	memset(achReqData, 32, nDataLen);
 
-	const DWORD repSize = (DWORD)(sizeof(ICMPECHO) + 8192);
+	// Allow fragmentation only when payload exceeds standard 1500B Ethernet IP+ICMP MTU (1472B payload)
+	const UCHAR ipFlags = (nDataLen <= 1472) ? IPFLAG_DONT_FRAGMENT : 0;
+
+	// Include +64B headroom for ICMP error trailer & alignment as required by IcmpSendEcho2
+	const DWORD repSize = (DWORD)(sizeof(ICMPECHO) + 8192 + 64);
 	IcmpSlot *slots[MAX_HOPS];
 	for (int i = 0; i < MAX_HOPS; i++) {
 		slots[i] = NULL;
 	}
 
+	DWORD startTick = GetTickCount();
 	bool slotsReady = true;
 	for (int i = 0; i < MAX_HOPS; i++) {
 		HANDLE hSlotIcmp = lpfnIcmpCreateFile();
@@ -407,9 +472,10 @@ void WinMTRNet::RunAsyncTraceLoop(int address)
 		slot->hEvent = hSlotEvent;
 		slot->repBuf = new char[repSize];
 		slot->repSize = repSize;
-		slot->nextSendTick = 0;
+		slot->lastSendTick = 0;
+		// Stagger initial probes by 4ms per TTL to avoid 30-packet CoPP rate-limiting bursts
+		slot->nextSendTick = startTick + (DWORD)(i * 4);
 		slot->inFlight = false;
-		slot->hasSentOnce = false;
 		slots[i] = slot;
 	}
 
@@ -431,23 +497,30 @@ void WinMTRNet::RunAsyncTraceLoop(int address)
 		DWORD intervalMs = (cfgInterval > 0.0) ? (DWORD)(cfgInterval * 1000.0) : 0;
 		int currentMax = GetMax();
 		DWORD now = GetTickCount();
-		DWORD minWait = INFINITE;
 
 		for (int i = 0; i < currentMax && i < MAX_HOPS; i++) {
+			// Re-check dynamic max if an earlier hop just finished synchronously at the target
+			if (i > 0 && i >= GetMax()) {
+				break;
+			}
 			IcmpSlot *slot = slots[i];
 			if (slot->inFlight) {
 				continue;
 			}
 
-			if (!slot->hasSentOnce || (LONG)(now - slot->nextSendTick) >= 0) {
+			if ((LONG)(now - slot->nextSendTick) >= 0) {
 				IPINFO stIPInfo;
 				stIPInfo.Ttl = (UCHAR)(i + 1);
 				stIPInfo.Tos = 0;
-				stIPInfo.Flags = IPFLAG_DONT_FRAGMENT;
+				stIPInfo.Flags = ipFlags;
 				stIPInfo.OptionsSize = 0;
 				stIPInfo.OptionsData = NULL;
 
+				memset(slot->repBuf, 0, sizeof(ICMPECHO));
 				ResetEvent(slot->hEvent);
+				DWORD sendTick = GetTickCount();
+				slot->lastSendTick = sendTick;
+
 				DWORD ret = lpfnIcmpSendEcho2(
 					slot->hIcmp,
 					slot->hEvent,
@@ -461,32 +534,57 @@ void WinMTRNet::RunAsyncTraceLoop(int address)
 					slot->repSize,
 					ECHO_REPLY_TIMEOUT);
 
-				slot->hasSentOnce = true;
-
 				if (ret == 0 && GetLastError() == ERROR_IO_PENDING) {
 					slot->inFlight = true;
 				} else if (ret != 0) {
 					PICMPECHO reply = (PICMPECHO)slot->repBuf;
 					if (reply->Status == IP_SUCCESS || reply->Status == IP_TTL_EXPIRED_TRANSIT) {
-						RecordEchoReply(i, (int)reply->RoundTripTime, (__int32)reply->Address);
-					} else {
+						RecordEchoReply(i, (int)reply->RoundTripTime, (__int32)reply->Address, reply->Status == IP_SUCCESS);
+					} else if (IsNonTimeoutIcmpStatusError(reply->Status)) {
 						RecordEchoError(i, GetIcmpErrorMessage(reply->Status));
+					} else {
+						RecordTimeout(i);
 					}
-					DWORD delay = (intervalMs > reply->RoundTripTime) ? (intervalMs - reply->RoundTripTime) : 0;
-					slot->nextSendTick = now + delay;
-					if (delay < minWait) minWait = delay;
+					DWORD afterReply = GetTickCount();
+					DWORD targetNext = sendTick + intervalMs;
+					if ((LONG)(targetNext - afterReply) < 0) {
+						targetNext = afterReply;
+					}
+					slot->nextSendTick = targetNext;
 				} else {
-					RecordTimeout(i);
-					slot->nextSendTick = now + intervalMs;
-					if (intervalMs < minWait) minWait = intervalMs;
+					DWORD err = GetLastError();
+					if (IsNonTimeoutIcmpStatusError(err)) {
+						RecordEchoError(i, GetIcmpErrorMessage(err));
+					} else {
+						RecordTimeout(i);
+					}
+					DWORD afterErr = GetTickCount();
+					DWORD targetNext = sendTick + intervalMs;
+					if ((LONG)(targetNext - afterErr) < 0) {
+						targetNext = afterErr;
+					}
+					slot->nextSendTick = targetNext;
 				}
-			} else {
-				DWORD rem = slot->nextSendTick - now;
-				if (rem < minWait) minWait = rem;
 			}
 		}
 
 		if (!tracing) break;
+
+		currentMax = GetMax();
+		DWORD afterSendNow = GetTickCount();
+		DWORD minWait = INFINITE;
+		for (int i = 0; i < currentMax && i < MAX_HOPS; i++) {
+			if (!slots[i]->inFlight) {
+				LONG rem = (LONG)(slots[i]->nextSendTick - afterSendNow);
+				if (rem <= 0) {
+					minWait = 0;
+					break;
+				}
+				if ((DWORD)rem < minWait) {
+					minWait = (DWORD)rem;
+				}
+			}
+		}
 
 		HANDLE waitHandles[MAX_HOPS + 1];
 		int slotMap[MAX_HOPS + 1];
@@ -538,16 +636,26 @@ void WinMTRNet::RunAsyncTraceLoop(int address)
 						PICMPECHO reply = (PICMPECHO)slot->repBuf;
 						TRACE_MSG("TTL " << (idx + 1) << " reply TTL " << (int)reply->Options.Ttl << " Status " << reply->Status << " Reply count " << replyCount);
 						if (reply->Status == IP_SUCCESS || reply->Status == IP_TTL_EXPIRED_TRANSIT) {
-							RecordEchoReply(idx, (int)reply->RoundTripTime, (__int32)reply->Address);
-						} else {
+							RecordEchoReply(idx, (int)reply->RoundTripTime, (__int32)reply->Address, reply->Status == IP_SUCCESS);
+						} else if (IsNonTimeoutIcmpStatusError(reply->Status)) {
 							RecordEchoError(idx, GetIcmpErrorMessage(reply->Status));
+						} else {
+							RecordTimeout(idx);
 						}
-						DWORD delay = (curIntervalMs > reply->RoundTripTime) ? (curIntervalMs - reply->RoundTripTime) : 0;
-						slot->nextSendTick = afterWait + delay;
 					} else {
-						RecordTimeout(idx);
-						slot->nextSendTick = afterWait + curIntervalMs;
+						DWORD err = GetLastError();
+						if (IsNonTimeoutIcmpStatusError(err)) {
+							RecordEchoError(idx, GetIcmpErrorMessage(err));
+						} else {
+							RecordTimeout(idx);
+						}
 					}
+					// Drift-free schedule anchored to lastSendTick (no extra delay after long timeouts)
+					DWORD targetNext = slot->lastSendTick + curIntervalMs;
+					if ((LONG)(targetNext - afterWait) < 0) {
+						targetNext = afterWait;
+					}
+					slot->nextSendTick = targetNext;
 				}
 			}
 		}
@@ -658,13 +766,20 @@ unsigned __stdcall TraceThread(void *p)
 
 	TRACE_MSG("Thread with TTL=" << ttl << " started.");
 
+	if (ttl > 1) {
+		DWORD staggerMs = (DWORD)((ttl - 1) * 4);
+		if (WaitForSingleObject(wmtrnet->hStopEvent, staggerMs) == WAIT_OBJECT_0) {
+			return 0;
+		}
+	}
+
 	IPINFO stIPInfo;
 	char achReqData[8192];
-	char achRepData[sizeof(ICMPECHO) + 8192];
+	char achRepData[sizeof(ICMPECHO) + 8192 + 64];
 
 	stIPInfo.Ttl = (UCHAR)ttl;
 	stIPInfo.Tos = 0;
-	stIPInfo.Flags = IPFLAG_DONT_FRAGMENT;
+	stIPInfo.Flags = (nDataLen <= 1472) ? IPFLAG_DONT_FRAGMENT : 0;
 	stIPInfo.OptionsSize = 0;
 	stIPInfo.OptionsData = NULL;
 
@@ -679,20 +794,23 @@ unsigned __stdcall TraceThread(void *p)
 	while (wmtrnet->tracing) {
 		if (ttl > wmtrnet->GetMax()) break;
 
+		memset(achRepData, 0, sizeof(ICMPECHO));
 		DWORD dwReplyCount = wmtrnet->lpfnIcmpSendEcho(
 			threadIcmp, address, achReqData, (WORD)nDataLen,
 			&stIPInfo, achRepData, sizeof(achRepData), ECHO_REPLY_TIMEOUT);
 
-		if (!wmtrnet->tracing) break;
+		if (!wmtrnet->tracing || ttl > wmtrnet->GetMax()) break;
 
 		PICMPECHO icmp_echo_reply = (PICMPECHO)achRepData;
 		if (dwReplyCount != 0) {
 			TRACE_MSG("TTL " << ttl << " reply TTL " << (int)icmp_echo_reply->Options.Ttl << " Status " << icmp_echo_reply->Status << " Reply count " << dwReplyCount);
 
 			if (icmp_echo_reply->Status == IP_SUCCESS || icmp_echo_reply->Status == IP_TTL_EXPIRED_TRANSIT) {
-				wmtrnet->RecordEchoReply(ttl - 1, (int)icmp_echo_reply->RoundTripTime, (__int32)icmp_echo_reply->Address);
-			} else {
+				wmtrnet->RecordEchoReply(ttl - 1, (int)icmp_echo_reply->RoundTripTime, (__int32)icmp_echo_reply->Address, icmp_echo_reply->Status == IP_SUCCESS);
+			} else if (IsNonTimeoutIcmpStatusError(icmp_echo_reply->Status)) {
 				wmtrnet->RecordEchoError(ttl - 1, GetIcmpErrorMessage(icmp_echo_reply->Status));
+			} else {
+				wmtrnet->RecordTimeout(ttl - 1);
 			}
 
 			double intervalMsD = wmtrnet->wmtrdlg->interval * 1000.0;
@@ -705,7 +823,12 @@ unsigned __stdcall TraceThread(void *p)
 				}
 			}
 		} else {
-			wmtrnet->RecordTimeout(ttl - 1);
+			DWORD err = GetLastError();
+			if (IsNonTimeoutIcmpStatusError(err)) {
+				wmtrnet->RecordEchoError(ttl - 1, GetIcmpErrorMessage(err));
+			} else {
+				wmtrnet->RecordTimeout(ttl - 1);
+			}
 		}
 	}
 
@@ -750,13 +873,13 @@ int WinMTRNet::GetWorst(int at)
 int WinMTRNet::GetAvg(int at)
 {
 	ScopedCS lock(&ghCs);
-	return host[at].returned == 0 ? 0 : (int)(host[at].total / (unsigned long)host[at].returned);
+	return CalcAvgMs(host[at].total, host[at].returned);
 }
 
 int WinMTRNet::GetPercent(int at)
 {
 	ScopedCS lock(&ghCs);
-	return (host[at].xmit == 0) ? 0 : (100 - (100 * host[at].returned / host[at].xmit));
+	return CalcLossPercent(host[at].xmit, host[at].returned);
 }
 
 int WinMTRNet::GetLast(int at)
@@ -782,7 +905,7 @@ int WinMTRNet::GetMaxUnlocked() const
 	int max = MAX_HOPS;
 
 	for (int i = 0; i < MAX_HOPS; i++) {
-		if (host[i].addr == last_remote_addr && last_remote_addr != 0) {
+		if ((last_remote_addr != 0 && host[i].addr == last_remote_addr) || reachedDest[i]) {
 			max = i + 1;
 			break;
 		}
@@ -858,6 +981,8 @@ void WinMTRNet::SetAddr(int at, __int32 addr)
 		if (host[at].addr == 0 && addr != 0) {
 			TRACE_MSG("Start DnsResolverThread for new address " << addr << ". Old addr value was " << host[at].addr);
 			host[at].addr = addr;
+			// Clear any previous error string (e.g. "Request timed out.") now that a valid hop responded
+			host[at].name[0] = '\0';
 			discovered = true;
 			LaunchDnsLookup(at, addr);
 		}
@@ -896,7 +1021,7 @@ void WinMTRNet::SetLast(int at, int last)
 {
 	ScopedCS lock(&ghCs);
 	host[at].last = last;
-	host[at].total += (unsigned long)last;
+	host[at].total += (unsigned __int64)last;
 }
 
 void WinMTRNet::AddReturned(int at)
@@ -911,7 +1036,7 @@ void WinMTRNet::AddXmit(int at)
 	host[at].xmit++;
 }
 
-void WinMTRNet::RecordEchoReply(int at, int rtt, __int32 addr)
+void WinMTRNet::RecordEchoReply(int at, int rtt, __int32 addr, bool isEchoReply)
 {
 	bool newHop = false;
 	{
@@ -924,10 +1049,13 @@ void WinMTRNet::RecordEchoReply(int at, int rtt, __int32 addr)
 			host[at].worst = rtt;
 		}
 		host[at].last = rtt;
-		host[at].total += (unsigned long)rtt;
+		host[at].total += (unsigned __int64)rtt;
 		host[at].returned++;
+		reachedDest[at] = isEchoReply;
 		if (host[at].addr == 0 && addr != 0) {
 			host[at].addr = addr;
+			// Clear any previous error string (e.g. "Request timed out.") now that a valid hop responded
+			host[at].name[0] = '\0';
 			newHop = true;
 			LaunchDnsLookup(at, addr);
 		}

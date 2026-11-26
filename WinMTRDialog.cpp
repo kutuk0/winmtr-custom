@@ -595,7 +595,7 @@ void WinMTRDialog::OnNMCustomdrawListMtr(NMHDR* pNMHDR, LRESULT* pResult)
 				if (col == 2 && row >= 0 && row < m_cachedCount) {
 					const s_nethost &h = m_cachedHosts[row];
 					if (h.xmit > 0) {
-						int pct = 100 - (100 * h.returned / h.xmit);
+						int pct = WinMTRNet::CalcLossPercent(h.xmit, h.returned);
 						if (pct >= 100) {
 							lplvcd->clrText = theme.IsDarkMode() ? RGB(240, 105, 105) : RGB(190, 30, 30);
 						} else if (pct > 0) {
@@ -658,12 +658,12 @@ void WinMTRDialog::OnDblclkList(NMHDR* pNMHDR, LRESULT* pResult)
 				WinMTRNet::FormatIPv4(h.addr, wmtrprop.ip, sizeof(wmtrprop.ip));
 				strcpy(wmtrprop.comment , "Host alive.");
 
-				wmtrprop.ping_avrg = (float)(h.returned == 0 ? 0 : (h.total / (unsigned long)h.returned));
+				wmtrprop.ping_avrg = (h.returned == 0) ? 0.0f : (float)((double)h.total / (double)h.returned);
 				wmtrprop.ping_last = (float)h.last; 
 				wmtrprop.ping_best = (float)h.best;
 				wmtrprop.ping_worst = (float)h.worst; 
 
-				wmtrprop.pck_loss = (h.xmit == 0) ? 0 : (100 - (100 * h.returned / h.xmit));
+				wmtrprop.pck_loss = WinMTRNet::CalcLossPercent(h.xmit, h.returned);
 				wmtrprop.pck_recv = h.returned;
 				wmtrprop.pck_sent = h.xmit;
 			}
@@ -892,8 +892,8 @@ void WinMTRDialog::BuildTextReport(CString &out) const
 			WinMTRNet::FormatIPv4(hosts[i].addr, buf, sizeof(buf));
 			if (buf[0] == '\0') strcpy(buf, "No response from host");
 		}
-		int pct = (hosts[i].xmit == 0) ? 0 : (100 - (100 * hosts[i].returned / hosts[i].xmit));
-		int avg = (hosts[i].returned == 0) ? 0 : (int)(hosts[i].total / (unsigned long)hosts[i].returned);
+		int pct = WinMTRNet::CalcLossPercent(hosts[i].xmit, hosts[i].returned);
+		int avg = WinMTRNet::CalcAvgMs(hosts[i].total, hosts[i].returned);
 		_snprintf(line, sizeof(line), "|%40s - %4d | %4d | %4d | %4d | %4d | %4d | %4d |\r\n",
 			buf, pct, hosts[i].xmit, hosts[i].returned, hosts[i].best, avg, hosts[i].worst, hosts[i].last);
 		line[sizeof(line) - 1] = '\0';
@@ -930,8 +930,8 @@ void WinMTRDialog::BuildHtmlReport(CString &out) const
 			WinMTRNet::FormatIPv4(hosts[i].addr, buf, sizeof(buf));
 			if (buf[0] == '\0') strcpy(buf, "No response from host");
 		}
-		int pct = (hosts[i].xmit == 0) ? 0 : (100 - (100 * hosts[i].returned / hosts[i].xmit));
-		int avg = (hosts[i].returned == 0) ? 0 : (int)(hosts[i].total / (unsigned long)hosts[i].returned);
+		int pct = WinMTRNet::CalcLossPercent(hosts[i].xmit, hosts[i].returned);
+		int avg = WinMTRNet::CalcAvgMs(hosts[i].total, hosts[i].returned);
 		report += "<tr><td>";
 		AppendHtmlEscaped(report, buf);
 		_snprintf(line, sizeof(line), "</td> <td>%4d</td> <td>%4d</td> <td>%4d</td> <td>%4d</td> <td>%4d</td> <td>%4d</td> <td>%4d</td></tr>\r\n",
@@ -1096,8 +1096,8 @@ int WinMTRDialog::DisplayRedraw()
 
 	for (int i = 0; i < nh; i++) {
 		const s_nethost &cur = hosts[i];
-		const int curPct = (cur.xmit == 0) ? 0 : (100 - (100 * cur.returned / cur.xmit));
-		const int curAvg = (cur.returned == 0) ? 0 : (int)(cur.total / (unsigned long)cur.returned);
+		const int curPct = WinMTRNet::CalcLossPercent(cur.xmit, cur.returned);
+		const int curAvg = WinMTRNet::CalcAvgMs(cur.total, cur.returned);
 
 		bool isNewRow = (i >= currentCount);
 		const s_nethost &prev = m_cachedHosts[i];
@@ -1151,8 +1151,8 @@ int WinMTRDialog::DisplayRedraw()
 				m_listMTR.SetItemText(i, 0, buf);
 			}
 
-			int prevPct = (prev.xmit == 0) ? 0 : (100 - (100 * prev.returned / prev.xmit));
-			int prevAvg = (prev.returned == 0) ? 0 : (int)(prev.total / (unsigned long)prev.returned);
+			int prevPct = WinMTRNet::CalcLossPercent(prev.xmit, prev.returned);
+			int prevAvg = WinMTRNet::CalcAvgMs(prev.total, prev.returned);
 
 			if (curPct != prevPct) {
 				sprintf(buf, "%d", curPct);
@@ -1206,6 +1206,11 @@ int WinMTRDialog::DisplayRedraw()
 //*****************************************************************************
 int WinMTRDialog::InitMTRNet()
 {
+	if (!wmtrnet || !wmtrnet->initialized) {
+		AfxMessageBox(_T("ICMP network engine failed to initialize."), MB_ICONERROR);
+		return 0;
+	}
+
 	char strtmp[255];
 	char buf[280];
 	struct hostent *host;
@@ -1220,6 +1225,11 @@ int WinMTRDialog::InitMTRNet()
 	while (len > 0 && (Hostname[len - 1] == ' ' || Hostname[len - 1] == '\t')) {
 		Hostname[--len] = '\0';
 	}
+
+	if (len == 0) {
+		AfxMessageBox("No host specified!");
+		return 0;
+	}
    
 	int isIP = 1;
 	char *t = Hostname;
@@ -1233,6 +1243,10 @@ int WinMTRDialog::InitMTRNet()
 
 	if (isIP) {
 		unsigned long addr = inet_addr(Hostname);
+		if (addr == 0) {
+			AfxMessageBox("Invalid target IP address (0.0.0.0).");
+			return 0;
+		}
 		if (addr != INADDR_NONE || strcmp(Hostname, "255.255.255.255") == 0) {
 			resolvedTargetAddr = (__int32)addr;
 			hasResolvedTargetAddr = true;
@@ -1436,6 +1450,7 @@ void WinMTRDialog::Transit(STATES new_state)
 			// nothing to be done
 		break;
 		case STOPPING_TO_IDLE:
+			DisplayRedraw();
 			m_buttonStart.EnableWindow(TRUE);
 			statusBar.SetPaneText(0, CString((LPCSTR)IDS_STRING_SB_NAME) );
 			m_buttonStart.SetWindowText("Start");

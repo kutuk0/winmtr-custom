@@ -219,7 +219,10 @@ int WinMTRMain::GetHostNameParamValue(LPTSTR cmd, std::string& host_name)
 		possible_argument = cmd[size] + possible_argument;
 	}
 
-	if(possible_argument.length() && (possible_argument[0] != '-' || possible_argument == "-n" || possible_argument == "--numeric")) {
+	if(possible_argument.length() && (possible_argument[0] != '-' ||
+		possible_argument == "-n" || possible_argument == "--numeric" ||
+		possible_argument == "-d" || possible_argument == "--dark" ||
+		possible_argument == "-l" || possible_argument == "--light")) {
 		host_name = name;
 		return 1;
 	}
