@@ -86,6 +86,7 @@ public:
 	void	RecordEchoReply(int at, int rtt, __int32 addr, bool isEchoReply = false);
 	void	RecordEchoError(int at, const char *errMsg);
 	void	RecordTimeout(int at);
+	DWORD	GetHopTimeoutMs(int at, DWORD intervalMs);
 	void	NotifyUI(bool immediate = false);
 
 	static void FormatIPv4(__int32 netAddr, char *buf, size_t bufSize);
@@ -116,8 +117,6 @@ private:
 
 	HINSTANCE				hICMP_DLL;
 	TCHAR					icmpDllName[32];
-	HMODULE					hWS2_DLL;
-	bool					ownsWS2_DLL;
 
 	struct s_nethost		host[MAX_HOPS > MaxHost ? MAX_HOPS : MaxHost];
 	bool					dnsQueried[MaxHost];

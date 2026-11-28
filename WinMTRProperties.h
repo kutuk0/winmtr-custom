@@ -43,28 +43,28 @@ public:
 	int		pck_recv;
 	int		pck_loss;
 
-	CEdit	m_editHost,
-			m_editIP,
-			m_editComment,
-			m_editSent,
-			m_editRecv,
-			m_editLoss,
-			m_editLast,
-			m_editBest,
-			m_editWorst,
-			m_editAvrg;
+	WinMTRDarkEdit	m_editHost,
+					m_editIP,
+					m_editComment,
+					m_editSent,
+					m_editRecv,
+					m_editLoss,
+					m_editLast,
+					m_editBest,
+					m_editWorst,
+					m_editAvrg;
 	
 protected:
 	virtual void DoDataExchange(CDataExchange* pDX);
 
 	virtual BOOL OnInitDialog();
+	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
 	afx_msg HBRUSH OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor);
 	
 	DECLARE_MESSAGE_MAP()
 
 private:
-	std::vector<WinMTRDarkButton*> m_themeButtons;
-	std::vector<WinMTRDarkGroupBox*> m_themeGroupBoxes;
+	WinMTRThemeControls m_themeControls;
 };
 
 #endif // ifndef WINMTRPROPERTIES_H_

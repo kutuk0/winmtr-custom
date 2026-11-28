@@ -7,7 +7,6 @@
 
 #include "WinMTRGlobal.h"
 #include "WinMTRTheme.h"
-#include "afxlinkctrl.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -28,6 +27,7 @@ static char THIS_FILE[] = __FILE__;
 BEGIN_MESSAGE_MAP(WinMTRDarkButton, CButton)
 	ON_WM_MOUSEMOVE()
 	ON_WM_MOUSELEAVE()
+	ON_WM_ENABLE()
 	ON_WM_GETDLGCODE()
 	ON_WM_ERASEBKGND()
 	ON_MESSAGE(BM_SETSTYLE, &WinMTRDarkButton::OnBmSetStyle)
@@ -110,6 +110,18 @@ void WinMTRDarkButton::OnMouseLeave()
 	CButton::OnMouseLeave();
 }
 
+void WinMTRDarkButton::OnEnable(BOOL bEnable)
+{
+	if (!bEnable) {
+		m_hovered = false;
+		m_tracking = false;
+	}
+	CButton::OnEnable(bEnable);
+	if (m_darkMode) {
+		Invalidate(FALSE);
+	}
+}
+
 UINT WinMTRDarkButton::OnGetDlgCode()
 {
 	if (m_darkMode) {
@@ -185,10 +197,9 @@ void WinMTRDarkButton::DrawItem(LPDRAWITEMSTRUCT lpDIS)
 	}
 
 	if (focused && !disabled && !m_isDefault) {
-		borderClr = RGB(0, 120, 212);
+		borderClr = WinMTRTheme::Instance().AccentColor();
 	}
 
-	// Fill outer corners with dialog background, then draw subtle rounded button
 	dc.FillSolidRect(&rc, WinMTRTheme::Instance().BgColor());
 
 	CPen pen(PS_SOLID, 1, borderClr);
@@ -232,6 +243,187 @@ void WinMTRDarkButton::DrawItem(LPDRAWITEMSTRUCT lpDIS)
 	}
 
 	dc.Detach();
+}
+
+//*****************************************************************************
+// WinMTRDarkCheckBox
+//*****************************************************************************
+BEGIN_MESSAGE_MAP(WinMTRDarkCheckBox, CButton)
+	ON_WM_ERASEBKGND()
+	ON_WM_PAINT()
+	ON_WM_MOUSEMOVE()
+	ON_WM_MOUSELEAVE()
+	ON_WM_SETFOCUS()
+	ON_WM_KILLFOCUS()
+	ON_WM_ENABLE()
+	ON_MESSAGE(BM_SETCHECK, &WinMTRDarkCheckBox::OnBmSetCheck)
+END_MESSAGE_MAP()
+
+WinMTRDarkCheckBox::WinMTRDarkCheckBox()
+	: m_darkMode(false),
+	  m_hovered(false),
+	  m_tracking(false)
+{
+}
+
+WinMTRDarkCheckBox::~WinMTRDarkCheckBox()
+{
+}
+
+void WinMTRDarkCheckBox::SetDarkMode(bool dark)
+{
+	m_darkMode = dark;
+	if (::IsWindow(m_hWnd)) {
+		Invalidate(TRUE);
+	}
+}
+
+BOOL WinMTRDarkCheckBox::OnEraseBkgnd(CDC* pDC)
+{
+	if (m_darkMode) {
+		return TRUE;
+	}
+	return CButton::OnEraseBkgnd(pDC);
+}
+
+void WinMTRDarkCheckBox::OnMouseMove(UINT nFlags, CPoint point)
+{
+	if (m_darkMode && !m_tracking) {
+		TRACKMOUSEEVENT tme;
+		tme.cbSize = sizeof(tme);
+		tme.dwFlags = TME_LEAVE;
+		tme.hwndTrack = m_hWnd;
+		tme.dwHoverTime = 0;
+		if (::TrackMouseEvent(&tme)) {
+			m_tracking = true;
+		}
+		if (!m_hovered) {
+			m_hovered = true;
+			Invalidate(FALSE);
+		}
+	}
+	CButton::OnMouseMove(nFlags, point);
+}
+
+void WinMTRDarkCheckBox::OnMouseLeave()
+{
+	m_tracking = false;
+	if (m_hovered) {
+		m_hovered = false;
+		if (m_darkMode) {
+			Invalidate(FALSE);
+		}
+	}
+	CButton::OnMouseLeave();
+}
+
+void WinMTRDarkCheckBox::OnSetFocus(CWnd* pOldWnd)
+{
+	CButton::OnSetFocus(pOldWnd);
+	if (m_darkMode) Invalidate(FALSE);
+}
+
+void WinMTRDarkCheckBox::OnKillFocus(CWnd* pNewWnd)
+{
+	CButton::OnKillFocus(pNewWnd);
+	if (m_darkMode) Invalidate(FALSE);
+}
+
+void WinMTRDarkCheckBox::OnEnable(BOOL bEnable)
+{
+	if (!bEnable) {
+		m_hovered = false;
+		m_tracking = false;
+	}
+	CButton::OnEnable(bEnable);
+	if (m_darkMode) Invalidate(FALSE);
+}
+
+LRESULT WinMTRDarkCheckBox::OnBmSetCheck(WPARAM wParam, LPARAM lParam)
+{
+	LRESULT res = Default();
+	(void)wParam;
+	(void)lParam;
+	if (m_darkMode && ::IsWindow(m_hWnd)) {
+		Invalidate(FALSE);
+	}
+	return res;
+}
+
+void WinMTRDarkCheckBox::OnPaint()
+{
+	if (!m_darkMode) {
+		CButton::OnPaint();
+		return;
+	}
+
+	CPaintDC dc(this);
+	CRect rc;
+	GetClientRect(&rc);
+
+	const WinMTRTheme &theme = WinMTRTheme::Instance();
+	dc.FillSolidRect(&rc, theme.BgColor());
+
+	bool disabled = !IsWindowEnabled();
+	bool checked = (GetCheck() == BST_CHECKED);
+	bool focused = (::GetFocus() == m_hWnd);
+
+	const int boxSize = 13;
+	int boxTop = rc.top + (rc.Height() - boxSize) / 2;
+	if (boxTop < rc.top) boxTop = rc.top;
+	CRect rcBox(rc.left + 1, boxTop, rc.left + 1 + boxSize, boxTop + boxSize);
+
+	COLORREF fillClr, borderClr;
+	if (disabled) {
+		fillClr   = theme.DisabledBgColor();
+		borderClr = RGB(62, 62, 66);
+	} else if (checked) {
+		fillClr   = m_hovered ? RGB(24, 134, 222) : theme.AccentColor();
+		borderClr = m_hovered ? RGB(70, 170, 250) : RGB(36, 145, 230);
+	} else {
+		fillClr   = m_hovered ? RGB(54, 54, 58) : theme.SurfaceColor();
+		borderClr = m_hovered ? RGB(115, 115, 122) : theme.BorderColor();
+	}
+
+	CPen boxPen(PS_SOLID, 1, borderClr);
+	CBrush boxBrush(fillClr);
+	CPen *pOldPen = dc.SelectObject(&boxPen);
+	CBrush *pOldBrush = dc.SelectObject(&boxBrush);
+	dc.RoundRect(rcBox.left, rcBox.top, rcBox.right, rcBox.bottom, 3, 3);
+	dc.SelectObject(pOldBrush);
+	dc.SelectObject(pOldPen);
+
+	if (checked) {
+		CPen checkPen(PS_SOLID, 2, disabled ? theme.MutedTextColor() : RGB(255, 255, 255));
+		pOldPen = dc.SelectObject(&checkPen);
+		dc.MoveTo(rcBox.left + 3, rcBox.top + 6);
+		dc.LineTo(rcBox.left + 5, rcBox.top + 9);
+		dc.LineTo(rcBox.left + 10, rcBox.top + 3);
+		dc.SelectObject(pOldPen);
+	}
+
+	CString text;
+	GetWindowText(text);
+	if (!text.IsEmpty()) {
+		CFont *pFont = GetFont();
+		CFont *pOldFont = pFont ? dc.SelectObject(pFont) : NULL;
+		dc.SetBkMode(TRANSPARENT);
+		dc.SetTextColor(disabled ? theme.MutedTextColor() : theme.TextColor());
+
+		CRect rcText(rcBox.right + 5, rc.top, rc.right, rc.bottom);
+		dc.DrawText(text, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+		if (focused && !disabled) {
+			CRect rcFocus(rcText);
+			dc.DrawText(text, &rcFocus, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_CALCRECT);
+			rcFocus.InflateRect(1, 0);
+			dc.DrawFocusRect(&rcFocus);
+		}
+
+		if (pOldFont) {
+			dc.SelectObject(pOldFont);
+		}
+	}
 }
 
 //*****************************************************************************
@@ -319,6 +511,327 @@ void WinMTRDarkGroupBox::OnPaint()
 }
 
 //*****************************************************************************
+// WinMTRDarkEdit
+//*****************************************************************************
+BEGIN_MESSAGE_MAP(WinMTRDarkEdit, CEdit)
+	ON_WM_NCPAINT()
+	ON_WM_ERASEBKGND()
+	ON_WM_SETFOCUS()
+	ON_WM_KILLFOCUS()
+END_MESSAGE_MAP()
+
+WinMTRDarkEdit::WinMTRDarkEdit()
+	: m_darkMode(false)
+{
+}
+
+WinMTRDarkEdit::~WinMTRDarkEdit()
+{
+}
+
+void WinMTRDarkEdit::SetDarkMode(bool dark)
+{
+	m_darkMode = dark;
+	if (::IsWindow(m_hWnd)) {
+		RedrawWindow(NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_ERASE);
+	}
+}
+
+void WinMTRDarkEdit::OnNcPaint()
+{
+	if (!m_darkMode) {
+		CEdit::OnNcPaint();
+		return;
+	}
+
+	CWindowDC dc(this);
+	CRect rcWin;
+	GetWindowRect(&rcWin);
+	CRect rcClient;
+	GetClientRect(&rcClient);
+	ClientToScreen(&rcClient);
+	rcClient.OffsetRect(-rcWin.left, -rcWin.top);
+	rcWin.OffsetRect(-rcWin.left, -rcWin.top);
+
+	dc.ExcludeClipRect(&rcClient);
+
+	const WinMTRTheme &theme = WinMTRTheme::Instance();
+	bool focused = (::GetFocus() == m_hWnd);
+	bool readOnly = (GetStyle() & ES_READONLY) != 0;
+	bool disabled = !IsWindowEnabled();
+
+	COLORREF fillClr = disabled ? theme.DisabledBgColor() : theme.SurfaceColor();
+	COLORREF borderClr = (focused && !readOnly && !disabled) ? theme.AccentColor() : theme.BorderColor();
+
+	dc.FillSolidRect(&rcWin, fillClr);
+	dc.Draw3dRect(&rcWin, borderClr, borderClr);
+}
+
+BOOL WinMTRDarkEdit::OnEraseBkgnd(CDC* pDC)
+{
+	if (m_darkMode) {
+		CRect rc;
+		GetClientRect(&rc);
+		const WinMTRTheme &theme = WinMTRTheme::Instance();
+		pDC->FillSolidRect(&rc, IsWindowEnabled() ? theme.SurfaceColor() : theme.DisabledBgColor());
+		return TRUE;
+	}
+	return CEdit::OnEraseBkgnd(pDC);
+}
+
+void WinMTRDarkEdit::OnSetFocus(CWnd* pOldWnd)
+{
+	CEdit::OnSetFocus(pOldWnd);
+	if (m_darkMode) {
+		RedrawWindow(NULL, NULL, RDW_FRAME | RDW_INVALIDATE);
+	}
+}
+
+void WinMTRDarkEdit::OnKillFocus(CWnd* pNewWnd)
+{
+	CEdit::OnKillFocus(pNewWnd);
+	if (m_darkMode) {
+		RedrawWindow(NULL, NULL, RDW_FRAME | RDW_INVALIDATE);
+	}
+}
+
+//*****************************************************************************
+// WinMTRDarkComboBox
+//*****************************************************************************
+BEGIN_MESSAGE_MAP(WinMTRDarkComboBox, CComboBox)
+	ON_WM_ERASEBKGND()
+	ON_WM_PAINT()
+	ON_WM_SETFOCUS()
+	ON_WM_KILLFOCUS()
+	ON_WM_ENABLE()
+END_MESSAGE_MAP()
+
+WinMTRDarkComboBox::WinMTRDarkComboBox()
+	: m_darkMode(false)
+{
+}
+
+WinMTRDarkComboBox::~WinMTRDarkComboBox()
+{
+}
+
+void WinMTRDarkComboBox::SetDarkMode(bool dark)
+{
+	m_darkMode = dark;
+	if (!::IsWindow(m_hWnd)) return;
+
+	COMBOBOXINFO cbi;
+	memset(&cbi, 0, sizeof(cbi));
+	cbi.cbSize = sizeof(cbi);
+	if (::GetComboBoxInfo(m_hWnd, &cbi)) {
+		if (cbi.hwndList && ::IsWindow(cbi.hwndList)) {
+			WinMTRTheme::Instance().ApplyControlTheme(cbi.hwndList, L"DarkMode_Explorer", L"Explorer");
+		}
+		if (cbi.hwndItem && ::IsWindow(cbi.hwndItem)) {
+			::InvalidateRect(cbi.hwndItem, NULL, TRUE);
+		}
+	}
+	RedrawWindow(NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+BOOL WinMTRDarkComboBox::OnEraseBkgnd(CDC* pDC)
+{
+	if (m_darkMode) {
+		CRect rc;
+		GetClientRect(&rc);
+		const WinMTRTheme &theme = WinMTRTheme::Instance();
+		pDC->FillSolidRect(&rc, IsWindowEnabled() ? theme.SurfaceColor() : theme.DisabledBgColor());
+		return TRUE;
+	}
+	return CComboBox::OnEraseBkgnd(pDC);
+}
+
+void WinMTRDarkComboBox::OnPaint()
+{
+	if (!m_darkMode) {
+		CComboBox::OnPaint();
+		return;
+	}
+
+	CPaintDC dc(this);
+	CRect rc;
+	GetClientRect(&rc);
+
+	const WinMTRTheme &theme = WinMTRTheme::Instance();
+	bool disabled = !IsWindowEnabled();
+	bool focused = (::GetFocus() == m_hWnd);
+
+	COMBOBOXINFO cbi;
+	memset(&cbi, 0, sizeof(cbi));
+	cbi.cbSize = sizeof(cbi);
+	CRect rcBtn(rc.right - 18, rc.top + 1, rc.right - 1, rc.bottom - 1);
+
+	if (::GetComboBoxInfo(m_hWnd, &cbi)) {
+		if (cbi.hwndItem && ::IsWindow(cbi.hwndItem)) {
+			if (::GetFocus() == cbi.hwndItem) {
+				focused = true;
+			}
+			CRect rcEdit;
+			::GetWindowRect(cbi.hwndItem, &rcEdit);
+			ScreenToClient(&rcEdit);
+			dc.ExcludeClipRect(&rcEdit);
+		}
+		if (cbi.rcButton.right > cbi.rcButton.left) {
+			rcBtn = cbi.rcButton;
+		}
+	}
+
+	COLORREF surfaceClr = disabled ? theme.DisabledBgColor() : theme.SurfaceColor();
+	COLORREF borderClr  = (focused && !disabled) ? theme.AccentColor() : theme.BorderColor();
+	COLORREF btnBgClr   = disabled ? theme.DisabledBgColor() : RGB(52, 52, 56);
+	COLORREF arrowClr   = disabled ? theme.MutedTextColor() : theme.TextColor();
+
+	dc.FillSolidRect(&rc, surfaceClr);
+	dc.FillSolidRect(&rcBtn, btnBgClr);
+	dc.FillSolidRect(rcBtn.left, rcBtn.top + 1, 1, rcBtn.Height() - 2, theme.BorderColor());
+
+	// Draw centered dropdown chevron
+	int cx = (rcBtn.left + rcBtn.right) / 2;
+	int cy = (rcBtn.top + rcBtn.bottom) / 2;
+	CPen arrowPen(PS_SOLID, 1, arrowClr);
+	CPen *pOldPen = dc.SelectObject(&arrowPen);
+	dc.MoveTo(cx - 3, cy - 1);
+	dc.LineTo(cx,     cy + 2);
+	dc.LineTo(cx + 4, cy - 2);
+	dc.SelectObject(pOldPen);
+
+	dc.Draw3dRect(&rc, borderClr, borderClr);
+}
+
+void WinMTRDarkComboBox::OnSetFocus(CWnd* pOldWnd)
+{
+	CComboBox::OnSetFocus(pOldWnd);
+	if (m_darkMode) Invalidate(FALSE);
+}
+
+void WinMTRDarkComboBox::OnKillFocus(CWnd* pNewWnd)
+{
+	CComboBox::OnKillFocus(pNewWnd);
+	if (m_darkMode) Invalidate(FALSE);
+}
+
+void WinMTRDarkComboBox::OnEnable(BOOL bEnable)
+{
+	CComboBox::OnEnable(bEnable);
+	if (m_darkMode) {
+		RedrawWindow(NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+	}
+}
+
+//*****************************************************************************
+// WinMTRDarkLinkCtrl
+//*****************************************************************************
+BEGIN_MESSAGE_MAP(WinMTRDarkLinkCtrl, CMFCLinkCtrl)
+	ON_WM_ERASEBKGND()
+	ON_WM_PAINT()
+	ON_WM_MOUSEMOVE()
+	ON_WM_MOUSELEAVE()
+END_MESSAGE_MAP()
+
+WinMTRDarkLinkCtrl::WinMTRDarkLinkCtrl()
+	: m_darkMode(false),
+	  m_hovered(false),
+	  m_tracking(false),
+	  m_bgColor(RGB(30, 30, 32))
+{
+}
+
+WinMTRDarkLinkCtrl::~WinMTRDarkLinkCtrl()
+{
+}
+
+void WinMTRDarkLinkCtrl::SetDarkTheme(bool dark, COLORREF bgColor)
+{
+	m_darkMode = dark;
+	m_bgColor = bgColor;
+	if (::IsWindow(m_hWnd)) {
+		Invalidate(TRUE);
+	}
+}
+
+BOOL WinMTRDarkLinkCtrl::OnEraseBkgnd(CDC* pDC)
+{
+	if (m_darkMode) {
+		CRect rc;
+		GetClientRect(&rc);
+		pDC->FillSolidRect(&rc, m_bgColor);
+		return TRUE;
+	}
+	return CMFCLinkCtrl::OnEraseBkgnd(pDC);
+}
+
+void WinMTRDarkLinkCtrl::OnMouseMove(UINT nFlags, CPoint point)
+{
+	if (m_darkMode && !m_tracking) {
+		TRACKMOUSEEVENT tme;
+		tme.cbSize = sizeof(tme);
+		tme.dwFlags = TME_LEAVE;
+		tme.hwndTrack = m_hWnd;
+		tme.dwHoverTime = 0;
+		if (::TrackMouseEvent(&tme)) {
+			m_tracking = true;
+		}
+		if (!m_hovered) {
+			m_hovered = true;
+			Invalidate(FALSE);
+		}
+	}
+	CMFCLinkCtrl::OnMouseMove(nFlags, point);
+}
+
+void WinMTRDarkLinkCtrl::OnMouseLeave()
+{
+	m_tracking = false;
+	if (m_hovered) {
+		m_hovered = false;
+		if (m_darkMode) {
+			Invalidate(FALSE);
+		}
+	}
+	Default();
+}
+
+void WinMTRDarkLinkCtrl::OnPaint()
+{
+	if (!m_darkMode) {
+		CMFCLinkCtrl::OnPaint();
+		return;
+	}
+
+	CPaintDC dc(this);
+	CRect rc;
+	GetClientRect(&rc);
+	dc.FillSolidRect(&rc, m_bgColor);
+
+	CString text;
+	GetWindowText(text);
+	if (!text.IsEmpty()) {
+		CFont linkFont;
+		CFont *pBaseFont = GetFont();
+		LOGFONT lf;
+		if (pBaseFont && pBaseFont->GetLogFont(&lf)) {
+			lf.lfUnderline = TRUE;
+			linkFont.CreateFontIndirect(&lf);
+		}
+		CFont *pOldFont = linkFont.GetSafeHandle() ? dc.SelectObject(&linkFont) : (pBaseFont ? dc.SelectObject(pBaseFont) : NULL);
+
+		const WinMTRTheme &theme = WinMTRTheme::Instance();
+		dc.SetBkMode(TRANSPARENT);
+		dc.SetTextColor(m_hovered ? theme.LinkHotColor() : theme.LinkColor());
+		dc.DrawText(text, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+		if (pOldFont) {
+			dc.SelectObject(pOldFont);
+		}
+	}
+}
+
+//*****************************************************************************
 // WinMTRDarkHeaderCtrl
 //*****************************************************************************
 BEGIN_MESSAGE_MAP(WinMTRDarkHeaderCtrl, CHeaderCtrl)
@@ -376,8 +889,6 @@ void WinMTRDarkHeaderCtrl::OnPaint()
 	const COLORREF textClr = WinMTRTheme::Instance().TextColor();
 
 	memDC.FillSolidRect(&rcClient, bgClr);
-
-	// Bottom hairline separator
 	memDC.FillSolidRect(rcClient.left, rcClient.bottom - 1, rcClient.Width(), 1, borderClr);
 
 	CFont *pFont = GetFont();
@@ -407,7 +918,6 @@ void WinMTRDarkHeaderCtrl::OnPaint()
 			memDC.DrawText(textBuf, &rcText, align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 		}
 
-		// Column divider
 		if (rcItem.right > 0) {
 			memDC.FillSolidRect(rcItem.right - 1, rcItem.top + 3, 1, rcItem.Height() - 6, borderClr);
 		}
@@ -419,6 +929,117 @@ void WinMTRDarkHeaderCtrl::OnPaint()
 
 	dc.BitBlt(0, 0, rcClient.Width(), rcClient.Height(), &memDC, 0, 0, SRCCOPY);
 	memDC.SelectObject(pOldBmp);
+}
+
+//*****************************************************************************
+// WinMTRDarkListCtrl
+//*****************************************************************************
+BEGIN_MESSAGE_MAP(WinMTRDarkListCtrl, CListCtrl)
+	ON_WM_NCPAINT()
+	ON_WM_ERASEBKGND()
+END_MESSAGE_MAP()
+
+WinMTRDarkListCtrl::WinMTRDarkListCtrl()
+	: m_darkMode(false)
+{
+}
+
+WinMTRDarkListCtrl::~WinMTRDarkListCtrl()
+{
+}
+
+void WinMTRDarkListCtrl::SetDarkMode(bool dark)
+{
+	m_darkMode = dark;
+	if (!::IsWindow(m_hWnd)) return;
+
+	const WinMTRTheme &theme = WinMTRTheme::Instance();
+	SetBkColor(theme.ListBgColor());
+	SetTextBkColor(theme.ListBgColor());
+	SetTextColor(theme.TextColor());
+	RedrawWindow(NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+void WinMTRDarkListCtrl::OnNcPaint()
+{
+	if (!m_darkMode) {
+		CListCtrl::OnNcPaint();
+		return;
+	}
+
+	// Let Windows paint dark scrollbars if present, then replace light outer frame with dark 1px border
+	Default();
+
+	CWindowDC dc(this);
+	CRect rcWin;
+	GetWindowRect(&rcWin);
+	rcWin.OffsetRect(-rcWin.left, -rcWin.top);
+
+	COLORREF borderClr = WinMTRTheme::Instance().BorderColor();
+	dc.Draw3dRect(&rcWin, borderClr, borderClr);
+	if (GetExStyle() & WS_EX_CLIENTEDGE) {
+		CRect rcInner(rcWin);
+		rcInner.DeflateRect(1, 1);
+		COLORREF bgClr = WinMTRTheme::Instance().ListBgColor();
+		dc.Draw3dRect(&rcInner, bgClr, bgClr);
+	}
+}
+
+BOOL WinMTRDarkListCtrl::OnEraseBkgnd(CDC* pDC)
+{
+	if (m_darkMode) {
+		CRect rc;
+		GetClientRect(&rc);
+		pDC->FillSolidRect(&rc, WinMTRTheme::Instance().ListBgColor());
+		return TRUE;
+	}
+	return CListCtrl::OnEraseBkgnd(pDC);
+}
+
+//*****************************************************************************
+// WinMTRThemeControls
+//*****************************************************************************
+void WinMTRThemeControls::Cleanup()
+{
+	for (size_t i = 0; i < buttons.size(); i++) {
+		if (buttons[i]) {
+			if (::IsWindow(buttons[i]->GetSafeHwnd())) {
+				buttons[i]->UnsubclassWindow();
+			}
+			delete buttons[i];
+		}
+	}
+	buttons.clear();
+
+	for (size_t i = 0; i < groupBoxes.size(); i++) {
+		if (groupBoxes[i]) {
+			if (::IsWindow(groupBoxes[i]->GetSafeHwnd())) {
+				groupBoxes[i]->UnsubclassWindow();
+			}
+			delete groupBoxes[i];
+		}
+	}
+	groupBoxes.clear();
+
+	for (size_t i = 0; i < edits.size(); i++) {
+		if (edits[i]) {
+			if (::IsWindow(edits[i]->GetSafeHwnd())) {
+				edits[i]->UnsubclassWindow();
+			}
+			delete edits[i];
+		}
+	}
+	edits.clear();
+
+	for (size_t i = 0; i < checkBoxes.size(); i++) {
+		if (checkBoxes[i]) {
+			if (::IsWindow(checkBoxes[i]->GetSafeHwnd())) {
+				checkBoxes[i]->UnsubclassWindow();
+			}
+			delete checkBoxes[i];
+		}
+	}
+	checkBoxes.clear();
 }
 
 //*****************************************************************************
@@ -449,6 +1070,7 @@ WinMTRTheme::~WinMTRTheme()
 {
 	m_brBg.DeleteObject();
 	m_brSurface.DeleteObject();
+	m_brDisabled.DeleteObject();
 	if (m_hDwmApi) {
 		FreeLibrary(m_hDwmApi);
 	}
@@ -459,7 +1081,6 @@ WinMTRTheme::~WinMTRTheme()
 
 void WinMTRTheme::InitSystemAPIs()
 {
-	// Detect Windows 10 1903+ (build >= 18362) safely before touching ordinal uxtheme exports
 	typedef LONG (WINAPI *LPFNRTLGETVERSION)(PRTL_OSVERSIONINFOW);
 	HMODULE hNtdll = GetModuleHandle(_T("ntdll.dll"));
 	if (hNtdll) {
@@ -496,8 +1117,10 @@ void WinMTRTheme::RebuildBrushes()
 {
 	m_brBg.DeleteObject();
 	m_brSurface.DeleteObject();
+	m_brDisabled.DeleteObject();
 	m_brBg.CreateSolidBrush(BgColor());
 	m_brSurface.CreateSolidBrush(SurfaceColor());
+	m_brDisabled.CreateSolidBrush(DisabledBgColor());
 }
 
 void WinMTRTheme::SetDarkMode(bool dark)
@@ -506,7 +1129,6 @@ void WinMTRTheme::SetDarkMode(bool dark)
 	RebuildBrushes();
 
 	if (m_fnSetPreferredAppMode) {
-		// PreferredAppMode: 1 = AllowDark, 0 = Default
 		m_fnSetPreferredAppMode(m_darkMode ? 1 : 0);
 	}
 	if (m_fnFlushMenuThemes) {
@@ -540,148 +1162,101 @@ void WinMTRTheme::ApplyControlTheme(HWND hWnd, LPCWSTR darkTheme, LPCWSTR lightT
 	}
 }
 
-void WinMTRTheme::StyleLinkControl(CMFCLinkCtrl &link, COLORREF bgColor) const
+void WinMTRTheme::StyleLinkControl(WinMTRDarkLinkCtrl &link, COLORREF bgColor) const
 {
 	if (!::IsWindow(link.GetSafeHwnd())) return;
-	if (m_darkMode) {
-		link.SetFaceColor(bgColor, FALSE);
-		link.SetTextColor(LinkColor());
-		link.SetTextHotColor(LinkHotColor());
-	} else {
-		link.SetFaceColor((COLORREF)-1, FALSE);
-		link.SetTextColor((COLORREF)-1);
-		link.SetTextHotColor((COLORREF)-1);
-	}
-	link.Invalidate(TRUE);
+	link.SetDarkTheme(m_darkMode, bgColor);
 }
 
-void WinMTRTheme::CleanupControlVectors(
-	std::vector<WinMTRDarkButton*> &buttons,
-	std::vector<WinMTRDarkGroupBox*> &groupBoxes)
-{
-	for (size_t i = 0; i < buttons.size(); i++) {
-		if (buttons[i]) {
-			if (::IsWindow(buttons[i]->GetSafeHwnd())) {
-				buttons[i]->UnsubclassWindow();
-			}
-			delete buttons[i];
-		}
-	}
-	buttons.clear();
-
-	for (size_t i = 0; i < groupBoxes.size(); i++) {
-		if (groupBoxes[i]) {
-			if (::IsWindow(groupBoxes[i]->GetSafeHwnd())) {
-				groupBoxes[i]->UnsubclassWindow();
-			}
-			delete groupBoxes[i];
-		}
-	}
-	groupBoxes.clear();
-}
-
-void WinMTRTheme::ApplyDialogTheme(
-	CWnd *pDlg,
-	std::vector<WinMTRDarkButton*> &buttons,
-	std::vector<WinMTRDarkGroupBox*> &groupBoxes,
-	bool subclassControls)
+void WinMTRTheme::ApplyDialogTheme(CWnd *pDlg, WinMTRThemeControls &controls, bool subclassControls)
 {
 	if (!pDlg || !::IsWindow(pDlg->m_hWnd)) return;
 
 	ApplyWindowDarkFrame(pDlg->m_hWnd);
 
 	if (subclassControls) {
-		CleanupControlVectors(buttons, groupBoxes);
+		controls.Cleanup();
+	}
 
-		HWND hChild = ::GetWindow(pDlg->m_hWnd, GW_CHILD);
-		while (hChild) {
-			TCHAR cls[64];
-			cls[0] = _T('\0');
-			::GetClassName(hChild, cls, 64);
+	HWND hChild = ::GetWindow(pDlg->m_hWnd, GW_CHILD);
+	while (hChild) {
+		TCHAR cls[64];
+		cls[0] = _T('\0');
+		::GetClassName(hChild, cls, 64);
 
-			if (_tcsicmp(cls, _T("Button")) == 0) {
-				if (::GetDlgCtrlID(hChild) == IDC_MFCLINK1) {
-					hChild = ::GetWindow(hChild, GW_HWNDNEXT);
-					continue;
-				}
+		if (_tcsicmp(cls, _T("Button")) == 0) {
+			if (::GetDlgCtrlID(hChild) != IDC_MFCLINK1) {
 				DWORD style = (DWORD)::GetWindowLongPtr(hChild, GWL_STYLE);
 				DWORD btnType = (style & BS_TYPEMASK);
 
-				if (btnType == BS_PUSHBUTTON || btnType == BS_DEFPUSHBUTTON || btnType == BS_OWNERDRAW) {
-					// Skip CMFCLinkCtrl (which also uses Button class internally if subclassed elsewhere)
-					if (CWnd::FromHandlePermanent(hChild) == NULL) {
+				if (subclassControls && CWnd::FromHandlePermanent(hChild) == NULL) {
+					if (btnType == BS_PUSHBUTTON || btnType == BS_DEFPUSHBUTTON || btnType == BS_OWNERDRAW) {
 						WinMTRDarkButton *btn = new WinMTRDarkButton();
 						if (btn->SubclassWindow(hChild)) {
-							buttons.push_back(btn);
+							controls.buttons.push_back(btn);
 						} else {
 							delete btn;
 						}
-					}
-				} else if (btnType == BS_GROUPBOX) {
-					if (CWnd::FromHandlePermanent(hChild) == NULL) {
+					} else if (btnType == BS_GROUPBOX) {
 						WinMTRDarkGroupBox *gb = new WinMTRDarkGroupBox();
 						if (gb->SubclassWindow(hChild)) {
-							groupBoxes.push_back(gb);
+							controls.groupBoxes.push_back(gb);
 						} else {
 							delete gb;
 						}
-					}
-				} else if (btnType == BS_AUTOCHECKBOX || btnType == BS_CHECKBOX ||
-				           btnType == BS_AUTORADIOBUTTON || btnType == BS_RADIOBUTTON) {
-					// Clear visual style in dark mode so WM_CTLCOLORSTATIC colors text cleanly
-					if (m_fnSetWindowTheme) {
-						m_fnSetWindowTheme(hChild, m_darkMode ? L"" : L"Explorer", m_darkMode ? L"" : NULL);
+					} else if (btnType == BS_AUTOCHECKBOX || btnType == BS_CHECKBOX) {
+						WinMTRDarkCheckBox *cb = new WinMTRDarkCheckBox();
+						if (cb->SubclassWindow(hChild)) {
+							controls.checkBoxes.push_back(cb);
+						} else {
+							delete cb;
+						}
 					}
 				}
-			} else if (_tcsicmp(cls, _T("ComboBox")) == 0) {
-				ApplyControlTheme(hChild, L"DarkMode_CFD", L"Explorer");
-			} else if (_tcsicmp(cls, _T("Edit")) == 0) {
-				ApplyControlTheme(hChild, L"DarkMode_Explorer", L"Explorer");
-			} else if (_tcsicmp(cls, _T("SysListView32")) == 0) {
-				ApplyControlTheme(hChild, L"DarkMode_Explorer", L"Explorer");
 			}
-
-			hChild = ::GetWindow(hChild, GW_HWNDNEXT);
-		}
-	} else {
-		HWND hChild = ::GetWindow(pDlg->m_hWnd, GW_CHILD);
-		while (hChild) {
-			TCHAR cls[64];
-			cls[0] = _T('\0');
-			::GetClassName(hChild, cls, 64);
-
-			if (_tcsicmp(cls, _T("Button")) == 0) {
-				if (::GetDlgCtrlID(hChild) == IDC_MFCLINK1) {
-					hChild = ::GetWindow(hChild, GW_HWNDNEXT);
-					continue;
+		} else if (_tcsicmp(cls, _T("Edit")) == 0) {
+			if (subclassControls && CWnd::FromHandlePermanent(hChild) == NULL) {
+				WinMTRDarkEdit *ed = new WinMTRDarkEdit();
+				if (ed->SubclassWindow(hChild)) {
+					controls.edits.push_back(ed);
+				} else {
+					delete ed;
 				}
-				DWORD style = (DWORD)::GetWindowLongPtr(hChild, GWL_STYLE);
-				DWORD btnType = (style & BS_TYPEMASK);
-				if (btnType == BS_AUTOCHECKBOX || btnType == BS_CHECKBOX ||
-				    btnType == BS_AUTORADIOBUTTON || btnType == BS_RADIOBUTTON) {
-					if (m_fnSetWindowTheme) {
-						m_fnSetWindowTheme(hChild, m_darkMode ? L"" : L"Explorer", m_darkMode ? L"" : NULL);
-					}
-				}
-			} else if (_tcsicmp(cls, _T("ComboBox")) == 0) {
-				ApplyControlTheme(hChild, L"DarkMode_CFD", L"Explorer");
-			} else if (_tcsicmp(cls, _T("Edit")) == 0) {
-				ApplyControlTheme(hChild, L"DarkMode_Explorer", L"Explorer");
-			} else if (_tcsicmp(cls, _T("SysListView32")) == 0) {
-				ApplyControlTheme(hChild, L"DarkMode_Explorer", L"Explorer");
 			}
-			hChild = ::GetWindow(hChild, GW_HWNDNEXT);
+		} else if (_tcsicmp(cls, _T("ComboBox")) == 0) {
+			ApplyControlTheme(hChild, L"DarkMode_CFD", L"Explorer");
+		} else if (_tcsicmp(cls, _T("SysListView32")) == 0) {
+			ApplyControlTheme(hChild, L"DarkMode_Explorer", L"Explorer");
 		}
+
+		hChild = ::GetWindow(hChild, GW_HWNDNEXT);
 	}
 
-	for (size_t i = 0; i < buttons.size(); i++) {
-		buttons[i]->SetDarkMode(m_darkMode);
+	for (size_t i = 0; i < controls.buttons.size(); i++) {
+		controls.buttons[i]->SetDarkMode(m_darkMode);
 	}
-	for (size_t i = 0; i < groupBoxes.size(); i++) {
-		groupBoxes[i]->SetDarkMode(m_darkMode);
+	for (size_t i = 0; i < controls.groupBoxes.size(); i++) {
+		controls.groupBoxes[i]->SetDarkMode(m_darkMode);
+	}
+	for (size_t i = 0; i < controls.edits.size(); i++) {
+		controls.edits[i]->SetDarkMode(m_darkMode);
+	}
+	for (size_t i = 0; i < controls.checkBoxes.size(); i++) {
+		controls.checkBoxes[i]->SetDarkMode(m_darkMode);
 	}
 
 	pDlg->RedrawWindow(NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+}
+
+BOOL WinMTRTheme::HandleEraseBkgnd(CWnd *pDlg, CDC *pDC) const
+{
+	if (!m_darkMode || !pDlg || !pDC) {
+		return FALSE;
+	}
+	CRect rc;
+	pDlg->GetClientRect(&rc);
+	pDC->FillSolidRect(&rc, BgColor());
+	return TRUE;
 }
 
 HBRUSH WinMTRTheme::HandleCtlColor(CDC *pDC, CWnd *pWnd, UINT nCtlColor, HBRUSH defaultBrush) const
@@ -695,29 +1270,35 @@ HBRUSH WinMTRTheme::HandleCtlColor(CDC *pDC, CWnd *pWnd, UINT nCtlColor, HBRUSH 
 	}
 
 	if (nCtlColor == CTLCOLOR_EDIT || nCtlColor == CTLCOLOR_LISTBOX) {
-		pDC->SetTextColor(TextColor());
-		pDC->SetBkColor(SurfaceColor());
-		return SurfaceBrush();
+		bool disabled = (pWnd && ::IsWindow(pWnd->m_hWnd) && !pWnd->IsWindowEnabled());
+		pDC->SetBkMode(OPAQUE);
+		pDC->SetTextColor(disabled ? MutedTextColor() : TextColor());
+		pDC->SetBkColor(disabled ? DisabledBgColor() : SurfaceColor());
+		return disabled ? DisabledBrush() : SurfaceBrush();
 	}
 
 	if (nCtlColor == CTLCOLOR_STATIC) {
-		// Read-only CEdit controls send CTLCOLOR_STATIC in Windows
+		// Read-only or disabled CEdit controls send CTLCOLOR_STATIC in Windows
 		if (pWnd && ::IsWindow(pWnd->m_hWnd)) {
 			TCHAR cls[32];
 			cls[0] = _T('\0');
 			::GetClassName(pWnd->m_hWnd, cls, 32);
 			if (_tcsicmp(cls, _T("Edit")) == 0) {
-				pDC->SetTextColor(TextColor());
-				pDC->SetBkColor(SurfaceColor());
-				return SurfaceBrush();
+				bool disabled = !pWnd->IsWindowEnabled();
+				pDC->SetBkMode(OPAQUE);
+				pDC->SetTextColor(disabled ? MutedTextColor() : TextColor());
+				pDC->SetBkColor(disabled ? DisabledBgColor() : SurfaceColor());
+				return disabled ? DisabledBrush() : SurfaceBrush();
 			}
 		}
+		pDC->SetBkMode(OPAQUE);
 		pDC->SetTextColor(TextColor());
 		pDC->SetBkColor(BgColor());
 		return BgBrush();
 	}
 
 	if (nCtlColor == CTLCOLOR_BTN) {
+		pDC->SetBkMode(OPAQUE);
 		pDC->SetTextColor(TextColor());
 		pDC->SetBkColor(BgColor());
 		return BgBrush();

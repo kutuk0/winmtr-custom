@@ -13,7 +13,6 @@
 #ifndef WINMTROPTIONS_H_
 #define WINMTROPTIONS_H_
 
-#include "afxlinkctrl.h"
 #include "WinMTRTheme.h"
 
 //*****************************************************************************
@@ -41,12 +40,12 @@ public:
 	BOOL GetDarkMode()				{ return darkMode;   };
 
 	enum { IDD = IDD_DIALOG_OPTIONS };
-	CEdit	m_editSize;
-	CEdit	m_editInterval;
-	CEdit	m_editMaxLRU;
-	CButton	m_checkDNS;
-	CButton	m_checkDarkMode;
-	CMFCLinkCtrl m_linkAppnor;
+	WinMTRDarkEdit		m_editSize;
+	WinMTRDarkEdit		m_editInterval;
+	WinMTRDarkEdit		m_editMaxLRU;
+	WinMTRDarkCheckBox	m_checkDNS;
+	WinMTRDarkCheckBox	m_checkDarkMode;
+	WinMTRDarkLinkCtrl	m_linkAppnor;
 
 protected:
 	virtual void DoDataExchange(CDataExchange* pDX);
@@ -55,6 +54,7 @@ protected:
 	virtual void OnOK();
 
 	afx_msg void OnLicense();
+	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
 	afx_msg HBRUSH OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor);
 
 	DECLARE_MESSAGE_MAP()
@@ -66,8 +66,7 @@ private:
 	BOOL     useDNS;
 	BOOL     darkMode;
 
-	std::vector<WinMTRDarkButton*> m_themeButtons;
-	std::vector<WinMTRDarkGroupBox*> m_themeGroupBoxes;
+	WinMTRThemeControls m_themeControls;
 };
 
 #endif // ifndef WINMTROPTIONS_H_

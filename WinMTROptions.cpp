@@ -22,6 +22,7 @@ static char THIS_FILE[] = __FILE__;
 //*****************************************************************************
 BEGIN_MESSAGE_MAP(WinMTROptions, CDialog)
 	ON_BN_CLICKED(ID_LICENSE, OnLicense)
+	ON_WM_ERASEBKGND()
 	ON_WM_CTLCOLOR()
 END_MESSAGE_MAP()
 
@@ -42,7 +43,7 @@ WinMTROptions::WinMTROptions(CWnd* pParent) : CDialog(WinMTROptions::IDD, pParen
 
 WinMTROptions::~WinMTROptions()
 {
-	WinMTRTheme::CleanupControlVectors(m_themeButtons, m_themeGroupBoxes);
+	m_themeControls.Cleanup();
 }
 
 
@@ -86,8 +87,14 @@ BOOL WinMTROptions::OnInitDialog()
 	m_checkDNS.SetCheck(useDNS);
 	m_checkDarkMode.SetCheck(darkMode);
 
-	WinMTRTheme::Instance().ApplyDialogTheme(this, m_themeButtons, m_themeGroupBoxes, true);
-	WinMTRTheme::Instance().StyleLinkControl(m_linkAppnor, WinMTRTheme::Instance().BgColor());
+	WinMTRTheme &theme = WinMTRTheme::Instance();
+	theme.ApplyDialogTheme(this, m_themeControls, true);
+	m_editSize.SetDarkMode(theme.IsDarkMode());
+	m_editInterval.SetDarkMode(theme.IsDarkMode());
+	m_editMaxLRU.SetDarkMode(theme.IsDarkMode());
+	m_checkDNS.SetDarkMode(theme.IsDarkMode());
+	m_checkDarkMode.SetDarkMode(theme.IsDarkMode());
+	theme.StyleLinkControl(m_linkAppnor, theme.BgColor());
 	
 	m_editInterval.SetFocus();
 	return FALSE;
@@ -144,6 +151,14 @@ void WinMTROptions::OnLicense()
 {
 	WinMTRLicense mtrlicense(this);
 	mtrlicense.DoModal();
+}
+
+BOOL WinMTROptions::OnEraseBkgnd(CDC* pDC)
+{
+	if (WinMTRTheme::Instance().HandleEraseBkgnd(this, pDC)) {
+		return TRUE;
+	}
+	return CDialog::OnEraseBkgnd(pDC);
 }
 
 HBRUSH WinMTROptions::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)

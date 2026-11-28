@@ -61,8 +61,8 @@ public:
 	WinMTRDarkButton	m_buttonOptions;
 	WinMTRDarkButton	m_buttonExit;
 	WinMTRDarkButton	m_buttonStart;
-	CComboBox			m_comboHost;
-	CListCtrl			m_listMTR;
+	WinMTRDarkComboBox	m_comboHost;
+	WinMTRDarkListCtrl	m_listMTR;
 
 	WinMTRDarkGroupBox	m_staticS;
 	WinMTRDarkGroupBox	m_staticJ;
@@ -70,7 +70,7 @@ public:
 	WinMTRDarkButton	m_buttonExpT;
 	WinMTRDarkButton	m_buttonExpH;
 	WinMTRDarkHeaderCtrl m_listHeader;
-	CMFCLinkCtrl		m_linkStatus;
+	WinMTRDarkLinkCtrl	m_linkStatus;
 	
 	int InitMTRNet();
 
@@ -116,11 +116,11 @@ protected:
 	int m_cachedCount;
 	bool m_hasCachedDisplay;
 
-	std::vector<WinMTRDarkButton*> m_themeButtons;
-	std::vector<WinMTRDarkGroupBox*> m_themeGroupBoxes;
+	WinMTRThemeControls m_themeControls;
 
 	virtual BOOL OnInitDialog();
 	afx_msg void OnPaint();
+	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
 	afx_msg void OnSize(UINT, int, int);
 	afx_msg void OnSizing(UINT, LPRECT); 
 	afx_msg HCURSOR OnQueryDragIcon();

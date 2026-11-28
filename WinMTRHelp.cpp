@@ -18,7 +18,7 @@ WinMTRHelp::WinMTRHelp(CWnd* pParent /*=NULL*/)
 
 WinMTRHelp::~WinMTRHelp()
 {
-	WinMTRTheme::CleanupControlVectors(m_themeButtons, m_themeGroupBoxes);
+	m_themeControls.Cleanup();
 }
 
 void WinMTRHelp::DoDataExchange(CDataExchange* pDX)
@@ -30,6 +30,7 @@ void WinMTRHelp::DoDataExchange(CDataExchange* pDX)
 
 BEGIN_MESSAGE_MAP(WinMTRHelp, CDialog)
 	ON_BN_CLICKED(IDOK, &WinMTRHelp::OnBnClickedOk)
+	ON_WM_ERASEBKGND()
 	ON_WM_CTLCOLOR()
 END_MESSAGE_MAP()
 
@@ -39,9 +40,17 @@ END_MESSAGE_MAP()
 BOOL WinMTRHelp::OnInitDialog()
 {
 	CDialog::OnInitDialog();
-	WinMTRTheme::Instance().ApplyDialogTheme(this, m_themeButtons, m_themeGroupBoxes, true);
+	WinMTRTheme::Instance().ApplyDialogTheme(this, m_themeControls, true);
 	WinMTRTheme::Instance().StyleLinkControl(m_linkHelp, WinMTRTheme::Instance().BgColor());
 	return TRUE;
+}
+
+BOOL WinMTRHelp::OnEraseBkgnd(CDC* pDC)
+{
+	if (WinMTRTheme::Instance().HandleEraseBkgnd(this, pDC)) {
+		return TRUE;
+	}
+	return CDialog::OnEraseBkgnd(pDC);
 }
 
 HBRUSH WinMTRHelp::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)

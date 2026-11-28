@@ -160,7 +160,7 @@ const char* GetIcmpErrorMessage(ULONG status)
 
 bool IsNonTimeoutIcmpStatusError(DWORD status)
 {
-	return (status >= IP_STATUS_BASE && status <= IP_GENERAL_FAILURE && status != IP_REQ_TIMED_OUT);
+	return (status > IP_STATUS_BASE && status <= IP_GENERAL_FAILURE && status != IP_REQ_TIMED_OUT);
 }
 
 struct IcmpSlot {
@@ -208,9 +208,11 @@ struct DnsSharedState {
 	volatile LONG refCount;
 	WinMTRNet *owner;
 	LPFNGETNAMEINFO fnGetNameInfo;
+	HMODULE hWS2;
+	bool ownsWS2;
 
-	DnsSharedState(WinMTRNet *net, LPFNGETNAMEINFO gni)
-		: refCount(1), owner(net), fnGetNameInfo(gni)
+	DnsSharedState(WinMTRNet *net, LPFNGETNAMEINFO gni, HMODULE ws2, bool owns)
+		: refCount(1), owner(net), fnGetNameInfo(gni), hWS2(ws2), ownsWS2(owns)
 	{
 		InitializeCriticalSectionAndSpinCount(&cs, 4000);
 	}
@@ -221,6 +223,9 @@ struct DnsSharedState {
 
 	void Release() {
 		if (InterlockedDecrement(&refCount) == 0) {
+			if (ownsWS2 && hWS2) {
+				FreeLibrary(hWS2);
+			}
 			DeleteCriticalSection(&cs);
 			delete this;
 		}
@@ -288,8 +293,6 @@ WinMTRNet::WinMTRNet(WinMTRDialog *wp)
 	hICMP = INVALID_HANDLE_VALUE;
 	hICMP_DLL = NULL;
 	lstrcpyn(icmpDllName, _T("ICMP.DLL"), 32);
-	hWS2_DLL = NULL;
-	ownsWS2_DLL = false;
 	lpfnIcmpCreateFile = NULL;
 	lpfnIcmpCloseHandle = NULL;
 	lpfnIcmpSendEcho = NULL;
@@ -302,7 +305,7 @@ WinMTRNet::WinMTRNet(WinMTRDialog *wp)
 	WSADATA wsaData;
 	if (WSAStartup(MAKEWORD(2, 2), &wsaData)) {
 		AfxMessageBox("Failed initializing windows sockets library!");
-		dnsState = new DnsSharedState(this, NULL);
+		dnsState = new DnsSharedState(this, NULL, NULL, false);
 		return;
 	}
 
@@ -325,7 +328,7 @@ WinMTRNet::WinMTRNet(WinMTRDialog *wp)
 		hICMP_DLL = LoadLibrary(_T("ICMP.DLL"));
 		if (hICMP_DLL == NULL) {
 			AfxMessageBox("Failed: Unable to locate ICMP.DLL!");
-			dnsState = new DnsSharedState(this, NULL);
+			dnsState = new DnsSharedState(this, NULL, NULL, false);
 			return;
 		}
 		lstrcpyn(icmpDllName, _T("ICMP.DLL"), 32);
@@ -338,28 +341,29 @@ WinMTRNet::WinMTRNet(WinMTRDialog *wp)
 
 	if ((!lpfnIcmpCreateFile) || (!lpfnIcmpCloseHandle) || (!lpfnIcmpSendEcho)) {
 		AfxMessageBox("Wrong ICMP.DLL system library !");
-		dnsState = new DnsSharedState(this, NULL);
+		dnsState = new DnsSharedState(this, NULL, NULL, false);
 		return;
 	}
 
 	hICMP = (HANDLE)lpfnIcmpCreateFile();
 	if (hICMP == INVALID_HANDLE_VALUE) {
 		AfxMessageBox("Error in ICMP.DLL !");
-		dnsState = new DnsSharedState(this, NULL);
+		dnsState = new DnsSharedState(this, NULL, NULL, false);
 		return;
 	}
 
 	LPFNGETNAMEINFO fnGni = NULL;
-	hWS2_DLL = GetModuleHandle(_T("ws2_32.dll"));
-	if (!hWS2_DLL) {
-		hWS2_DLL = LoadLibrary(_T("ws2_32.dll"));
-		ownsWS2_DLL = (hWS2_DLL != NULL);
+	HMODULE hWS2 = GetModuleHandle(_T("ws2_32.dll"));
+	bool ownsWS2 = false;
+	if (!hWS2) {
+		hWS2 = LoadLibrary(_T("ws2_32.dll"));
+		ownsWS2 = (hWS2 != NULL);
 	}
-	if (hWS2_DLL) {
-		fnGni = (LPFNGETNAMEINFO)GetProcAddress(hWS2_DLL, "getnameinfo");
+	if (hWS2) {
+		fnGni = (LPFNGETNAMEINFO)GetProcAddress(hWS2, "getnameinfo");
 	}
 
-	dnsState = new DnsSharedState(this, fnGni);
+	dnsState = new DnsSharedState(this, fnGni, hWS2, ownsWS2);
 	ResetHops();
 	initialized = true;
 }
@@ -388,9 +392,6 @@ WinMTRNet::~WinMTRNet()
 		}
 	}
 
-	if (ownsWS2_DLL && hWS2_DLL) {
-		FreeLibrary(hWS2_DLL);
-	}
 	if (hStopEvent) {
 		CloseHandle(hStopEvent);
 	}
@@ -435,6 +436,38 @@ void WinMTRNet::DoTrace(int address)
 	} else {
 		RunThreadedTraceLoop(address);
 	}
+}
+
+DWORD WinMTRNet::GetHopTimeoutMs(int at, DWORD intervalMs)
+{
+	int xmit = 0, returned = 0, worst = 0;
+	{
+		ScopedCS lock(&ghCs);
+		xmit = host[at].xmit;
+		returned = host[at].returned;
+		worst = host[at].worst;
+	}
+
+	// First probe for any hop gets full 5000ms timeout so very slow links are never misclassified
+	if (xmit == 0) {
+		return ECHO_REPLY_TIMEOUT;
+	}
+
+	// Known unresponsive hop: keep probes synced at 2500ms (or intervalMs if larger)
+	if (returned == 0) {
+		DWORD silentTimeout = (intervalMs > 2500) ? intervalMs : 2500;
+		return (silentTimeout > ECHO_REPLY_TIMEOUT) ? ECHO_REPLY_TIMEOUT : silentTimeout;
+	}
+
+	// Live hop: adapt timeout to observed latency so single drops don't stall the hop for 5s
+	DWORD adaptive = (DWORD)worst * 4 + 1000;
+	DWORD floorMs = (intervalMs < 1000) ? 1500 : 2000;
+	if (adaptive < floorMs) adaptive = floorMs;
+	if (intervalMs <= ECHO_REPLY_TIMEOUT / 2 && adaptive < intervalMs * 2) {
+		adaptive = intervalMs * 2;
+	}
+	if (adaptive > ECHO_REPLY_TIMEOUT) adaptive = ECHO_REPLY_TIMEOUT;
+	return adaptive;
 }
 
 void WinMTRNet::RunAsyncTraceLoop(int address)
@@ -521,6 +554,7 @@ void WinMTRNet::RunAsyncTraceLoop(int address)
 				DWORD sendTick = GetTickCount();
 				slot->lastSendTick = sendTick;
 
+				DWORD hopTimeout = GetHopTimeoutMs(i, intervalMs);
 				DWORD ret = lpfnIcmpSendEcho2(
 					slot->hIcmp,
 					slot->hEvent,
@@ -532,7 +566,7 @@ void WinMTRNet::RunAsyncTraceLoop(int address)
 					&stIPInfo,
 					slot->repBuf,
 					slot->repSize,
-					ECHO_REPLY_TIMEOUT);
+					hopTimeout);
 
 				if (ret == 0 && GetLastError() == ERROR_IO_PENDING) {
 					slot->inFlight = true;
@@ -604,14 +638,14 @@ void WinMTRNet::RunAsyncTraceLoop(int address)
 
 		if (waitCount == 1) {
 			DWORD w = WaitForSingleObject(hStopEvent, minWait);
-			if (w == WAIT_OBJECT_0 || !tracing) {
+			if (w == WAIT_OBJECT_0 || w == WAIT_FAILED || !tracing) {
 				break;
 			}
 			continue;
 		}
 
 		DWORD w = WaitForMultipleObjects(waitCount, waitHandles, FALSE, minWait);
-		if (w == WAIT_OBJECT_0 || !tracing) {
+		if (w == WAIT_OBJECT_0 || w == WAIT_FAILED || !tracing) {
 			break;
 		}
 
@@ -795,9 +829,12 @@ unsigned __stdcall TraceThread(void *p)
 		if (ttl > wmtrnet->GetMax()) break;
 
 		memset(achRepData, 0, sizeof(ICMPECHO));
+		double cfgInt = wmtrnet->wmtrdlg->interval;
+		DWORD intMs = (cfgInt > 0.0) ? (DWORD)(cfgInt * 1000.0) : 0;
+		DWORD hopTimeout = wmtrnet->GetHopTimeoutMs(ttl - 1, intMs);
 		DWORD dwReplyCount = wmtrnet->lpfnIcmpSendEcho(
 			threadIcmp, address, achReqData, (WORD)nDataLen,
-			&stIPInfo, achRepData, sizeof(achRepData), ECHO_REPLY_TIMEOUT);
+			&stIPInfo, achRepData, sizeof(achRepData), hopTimeout);
 
 		if (!wmtrnet->tracing || ttl > wmtrnet->GetMax()) break;
 

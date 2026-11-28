@@ -57,6 +57,7 @@ unsigned __stdcall PingThread(void *p);
 //*****************************************************************************
 BEGIN_MESSAGE_MAP(WinMTRDialog, CDialog)
 	ON_WM_PAINT()
+	ON_WM_ERASEBKGND()
 	ON_WM_SIZE()
 	ON_WM_SIZING()
 	ON_WM_QUERYDRAGICON()
@@ -119,7 +120,7 @@ WinMTRDialog::WinMTRDialog(CWnd* pParent)
 
 WinMTRDialog::~WinMTRDialog()
 {
-	WinMTRTheme::CleanupControlVectors(m_themeButtons, m_themeGroupBoxes);
+	m_themeControls.Cleanup();
 	if (::IsWindow(m_listHeader.GetSafeHwnd())) {
 		m_listHeader.UnsubclassWindow();
 	}
@@ -263,21 +264,19 @@ void WinMTRDialog::ApplyTheme(bool subclassControls)
 	WinMTRTheme &theme = WinMTRTheme::Instance();
 	theme.SetDarkMode(darkMode != FALSE);
 
-	theme.ApplyDialogTheme(this, m_themeButtons, m_themeGroupBoxes, subclassControls);
+	theme.ApplyDialogTheme(this, m_themeControls, subclassControls);
 
-	m_buttonOptions.SetDarkMode(theme.IsDarkMode());
-	m_buttonExit.SetDarkMode(theme.IsDarkMode());
-	m_buttonStart.SetDarkMode(theme.IsDarkMode());
-	m_buttonExpT.SetDarkMode(theme.IsDarkMode());
-	m_buttonExpH.SetDarkMode(theme.IsDarkMode());
-	m_staticS.SetDarkMode(theme.IsDarkMode());
-	m_staticJ.SetDarkMode(theme.IsDarkMode());
-	m_listHeader.SetDarkMode(theme.IsDarkMode());
-
-	m_listMTR.SetBkColor(theme.ListBgColor());
-	m_listMTR.SetTextBkColor(theme.ListBgColor());
-	m_listMTR.SetTextColor(theme.TextColor());
-	m_listMTR.Invalidate(TRUE);
+	bool dark = theme.IsDarkMode();
+	m_buttonOptions.SetDarkMode(dark);
+	m_buttonExit.SetDarkMode(dark);
+	m_buttonStart.SetDarkMode(dark);
+	m_buttonExpT.SetDarkMode(dark);
+	m_buttonExpH.SetDarkMode(dark);
+	m_staticS.SetDarkMode(dark);
+	m_staticJ.SetDarkMode(dark);
+	m_comboHost.SetDarkMode(dark);
+	m_listMTR.SetDarkMode(dark);
+	m_listHeader.SetDarkMode(dark);
 
 	theme.StyleLinkControl(m_linkStatus, theme.StatusBgColor());
 	statusBar.Invalidate(TRUE);
@@ -514,6 +513,7 @@ void WinMTRDialog::OnSize(UINT nType, int cx, int cy)
 	}
 
 	RepositionBars(AFX_IDW_CONTROLBAR_FIRST, AFX_IDW_CONTROLBAR_LAST, 0);
+	Invalidate(TRUE);
 }
 
 
@@ -557,6 +557,14 @@ HCURSOR WinMTRDialog::OnQueryDragIcon()
 }
 
 
+BOOL WinMTRDialog::OnEraseBkgnd(CDC* pDC)
+{
+	if (WinMTRTheme::Instance().HandleEraseBkgnd(this, pDC)) {
+		return TRUE;
+	}
+	return CDialog::OnEraseBkgnd(pDC);
+}
+
 HBRUSH WinMTRDialog::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)
 {
 	HBRUSH hbr = CDialog::OnCtlColor(pDC, pWnd, nCtlColor);
@@ -575,8 +583,19 @@ void WinMTRDialog::OnNMCustomdrawListMtr(NMHDR* pNMHDR, LRESULT* pResult)
 			return;
 
 		case CDDS_ITEMPREPAINT:
-			*pResult = CDRF_NOTIFYSUBITEMDRAW;
+		{
+			int row = (int)lplvcd->nmcd.dwItemSpec;
+			bool selected = (m_listMTR.GetItemState(row, LVIS_SELECTED) & LVIS_SELECTED) != 0;
+			if (selected) {
+				lplvcd->clrTextBk = theme.ListSelBgColor();
+				lplvcd->clrText   = theme.IsDarkMode() ? RGB(255, 255, 255) : GetSysColor(COLOR_HIGHLIGHTTEXT);
+			} else {
+				lplvcd->clrTextBk = ((row % 2) == 1) ? theme.ListAltBgColor() : theme.ListBgColor();
+				lplvcd->clrText   = theme.TextColor();
+			}
+			*pResult = CDRF_NOTIFYSUBITEMDRAW | CDRF_NEWFONT;
 			return;
+		}
 
 		case CDDS_ITEMPREPAINT | CDDS_SUBITEM:
 		{
@@ -641,13 +660,15 @@ void WinMTRDialog::OnDblclkList(NMHDR* pNMHDR, LRESULT* pResult)
 					strncpy(wmtrprop.comment, h.name, sizeof(wmtrprop.comment) - 1);
 					wmtrprop.comment[sizeof(wmtrprop.comment) - 1] = '\0';
 				} else {
-					wmtrprop.comment[0] = '\0';
+					strcpy(wmtrprop.comment, "No response from host.");
 				}
 
-				wmtrprop.pck_loss = wmtrprop.pck_sent = wmtrprop.pck_recv = 0;
+				wmtrprop.pck_sent = h.xmit;
+				wmtrprop.pck_recv = h.returned;
+				wmtrprop.pck_loss = WinMTRNet::CalcLossPercent(h.xmit, h.returned);
 
-				wmtrprop.ping_avrg = wmtrprop.ping_last = 0.0;
-				wmtrprop.ping_best = wmtrprop.ping_worst = 0.0;
+				wmtrprop.ping_avrg = wmtrprop.ping_last = 0.0f;
+				wmtrprop.ping_best = wmtrprop.ping_worst = 0.0f;
 			} else {
 				if (h.name[0] != '\0') {
 					strncpy(wmtrprop.host, h.name, sizeof(wmtrprop.host) - 1);
@@ -764,14 +785,12 @@ void WinMTRDialog::OnRestart()
 			m_comboHost.SetFocus();
 			return ;
 		}
-		m_listMTR.DeleteAllItems();
-		m_cachedCount = 0;
-		m_hasCachedDisplay = false;
-	}
-
-	if(state == IDLE) {
 
 		if(InitMTRNet()) {
+			m_listMTR.DeleteAllItems();
+			m_cachedCount = 0;
+			m_hasCachedDisplay = false;
+
 			if(maxLRU > 0 && m_comboHost.FindStringExact(-1, sHost) == CB_ERR) {
 				int insertPos = m_comboHost.GetCount() - 1;
 				if (insertPos < 0) insertPos = 0;
@@ -1257,12 +1276,12 @@ int WinMTRDialog::InitMTRNet()
 	sprintf(buf, "Resolving host %s...", Hostname);
 	statusBar.SetPaneText(0, buf);
 	host = gethostbyname(Hostname);
-	if(host == NULL) {
+	if(host == NULL || host->h_addrtype != AF_INET || host->h_length != 4 || host->h_addr_list == NULL || host->h_addr_list[0] == NULL) {
 		statusBar.SetPaneText(0, CString((LPCSTR)IDS_STRING_SB_NAME));
 		AfxMessageBox("Unable to resolve hostname.");
 		return 0;
 	}
-	resolvedTargetAddr = *(__int32 *)host->h_addr;
+	resolvedTargetAddr = *(__int32 *)host->h_addr_list[0];
 	hasResolvedTargetAddr = true;
 
 	return 1;
@@ -1294,8 +1313,8 @@ unsigned __stdcall PingThread(void *p)
 		}
 		if (!isIP) {
 			struct hostent *host = gethostbyname(strtmp);
-			if (host != NULL) {
-				traddr = *(int *)host->h_addr;
+			if (host != NULL && host->h_addrtype == AF_INET && host->h_length == 4 && host->h_addr_list != NULL && host->h_addr_list[0] != NULL) {
+				traddr = *(int *)host->h_addr_list[0];
 			}
 		} else {
 			traddr = (int)inet_addr(strtmp);
@@ -1329,7 +1348,8 @@ void WinMTRDialog::ClearHistory()
 
 	r = RegOpenKeyEx(HKEY_CURRENT_USER, "Software\\WinMTR\\LRU", 0, KEY_ALL_ACCESS, &hKey);
 	if (r == ERROR_SUCCESS) {
-		for(int i = 0; i<=nrLRU; i++) {
+		int maxDelete = (nrLRU > maxLRU) ? nrLRU : maxLRU;
+		for(int i = 0; i <= maxDelete; i++) {
 			sprintf(key_name, "Host%d", i);
 			RegDeleteValue(hKey,key_name);
 		}
@@ -1527,7 +1547,9 @@ void WinMTRDialog::OnTimer(UINT_PTR nIDEvent)
 	}
 
 	if (traceFinished) {
-		Transit(IDLE);
+		if (state != IDLE) {
+			Transit(IDLE);
+		}
 	} else if (call_count % 4 == 0) {
 		if (state == TRACING) Transit(TRACING);
 		else if (state == STOPPING) Transit(STOPPING);

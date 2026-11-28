@@ -362,6 +362,7 @@ Public License instead of this License."};
 // 
 //*****************************************************************************
 BEGIN_MESSAGE_MAP(WinMTRLicense, CDialog)
+	ON_WM_ERASEBKGND()
 	ON_WM_CTLCOLOR()
 END_MESSAGE_MAP()
 
@@ -377,7 +378,7 @@ WinMTRLicense::WinMTRLicense(CWnd* pParent) : CDialog(WinMTRLicense::IDD, pParen
 
 WinMTRLicense::~WinMTRLicense()
 {
-	WinMTRTheme::CleanupControlVectors(m_themeButtons, m_themeGroupBoxes);
+	m_themeControls.Cleanup();
 }
 
 
@@ -401,9 +402,17 @@ void WinMTRLicense::DoDataExchange(CDataExchange* pDX)
 BOOL WinMTRLicense::OnInitDialog() 
 {
 	CDialog::OnInitDialog();
-	WinMTRTheme::Instance().ApplyDialogTheme(this, m_themeButtons, m_themeGroupBoxes, true);
+	WinMTRTheme::Instance().ApplyDialogTheme(this, m_themeControls, true);
 	WinMTRTheme::Instance().StyleLinkControl(m_linkLicense, WinMTRTheme::Instance().BgColor());
 	return FALSE;
+}
+
+BOOL WinMTRLicense::OnEraseBkgnd(CDC* pDC)
+{
+	if (WinMTRTheme::Instance().HandleEraseBkgnd(this, pDC)) {
+		return TRUE;
+	}
+	return CDialog::OnEraseBkgnd(pDC);
 }
 
 HBRUSH WinMTRLicense::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)

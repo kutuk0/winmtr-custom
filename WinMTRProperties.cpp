@@ -20,6 +20,7 @@ static char THIS_FILE[] = __FILE__;
 // 
 //*****************************************************************************
 BEGIN_MESSAGE_MAP(WinMTRProperties, CDialog)
+	ON_WM_ERASEBKGND()
 	ON_WM_CTLCOLOR()
 END_MESSAGE_MAP()
 
@@ -40,7 +41,7 @@ WinMTRProperties::WinMTRProperties(CWnd* pParent) : CDialog(WinMTRProperties::ID
 
 WinMTRProperties::~WinMTRProperties()
 {
-	WinMTRTheme::CleanupControlVectors(m_themeButtons, m_themeGroupBoxes);
+	m_themeControls.Cleanup();
 }
 
 
@@ -97,9 +98,29 @@ BOOL WinMTRProperties::OnInitDialog()
 	sprintf(buf, "%.1f", ping_avrg);
 	m_editAvrg.SetWindowText(buf);
 
-	WinMTRTheme::Instance().ApplyDialogTheme(this, m_themeButtons, m_themeGroupBoxes, true);
+	WinMTRTheme &theme = WinMTRTheme::Instance();
+	theme.ApplyDialogTheme(this, m_themeControls, true);
+	bool dark = theme.IsDarkMode();
+	m_editHost.SetDarkMode(dark);
+	m_editIP.SetDarkMode(dark);
+	m_editComment.SetDarkMode(dark);
+	m_editSent.SetDarkMode(dark);
+	m_editRecv.SetDarkMode(dark);
+	m_editLoss.SetDarkMode(dark);
+	m_editLast.SetDarkMode(dark);
+	m_editBest.SetDarkMode(dark);
+	m_editWorst.SetDarkMode(dark);
+	m_editAvrg.SetDarkMode(dark);
 
 	return FALSE;
+}
+
+BOOL WinMTRProperties::OnEraseBkgnd(CDC* pDC)
+{
+	if (WinMTRTheme::Instance().HandleEraseBkgnd(this, pDC)) {
+		return TRUE;
+	}
+	return CDialog::OnEraseBkgnd(pDC);
 }
 
 HBRUSH WinMTRProperties::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)

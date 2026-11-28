@@ -116,7 +116,14 @@ void WinMTRStatusBar::OnPaint()
 
 LRESULT WinMTRStatusBar::WindowProc(UINT message, WPARAM wParam, LPARAM lParam)
 {
-	LRESULT lResult =CStatusBar::WindowProc(message, wParam, lParam);
+	if ((message == SB_SETTEXTA || message == SB_SETTEXTW) && WinMTRTheme::Instance().IsDarkMode()) {
+		CStatusBar::WindowProc(WM_SETREDRAW, FALSE, 0);
+		LRESULT lResult = CStatusBar::WindowProc(message, wParam, lParam);
+		CStatusBar::WindowProc(WM_SETREDRAW, TRUE, 0);
+		Invalidate(FALSE);
+		return lResult;
+	}
+	LRESULT lResult = CStatusBar::WindowProc(message, wParam, lParam);
 	if( message == WM_SIZE ){
 		RepositionControls();
 	}
