@@ -6,6 +6,7 @@
 
 #include "WinMTRGlobal.h"
 #include "WinMTRProperties.h"
+#include "WinMTRLang.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -77,6 +78,21 @@ BOOL WinMTRProperties::OnInitDialog()
 {
 	CDialog::OnInitDialog();
 	char buf[255];
+
+	SetWindowText(MTR_TR(STR_PROP_CAPTION));
+	SetDlgItemText(IDC_STATIC_PROP_HOST_GRP, MTR_TR(STR_PROP_GROUP_HOST));
+	SetDlgItemText(IDC_STATIC_PROP_NAME, MTR_TR(STR_PROP_NAME));
+	SetDlgItemText(IDC_STATIC_PROP_IP, MTR_TR(STR_PROP_IP));
+	SetDlgItemText(IDC_STATIC_PROP_PKT_GRP, MTR_TR(STR_PROP_GROUP_PACKETS));
+	SetDlgItemText(IDC_STATIC_PROP_SENT, MTR_TR(STR_PROP_SENT));
+	SetDlgItemText(IDC_STATIC_PROP_RECV, MTR_TR(STR_PROP_RECV));
+	SetDlgItemText(IDC_STATIC_PROP_LOSS, MTR_TR(STR_PROP_LOSS));
+	SetDlgItemText(IDC_STATIC_PROP_PING_GRP, MTR_TR(STR_PROP_GROUP_PING));
+	SetDlgItemText(IDC_STATIC_PROP_LAST, MTR_TR(STR_PROP_LAST));
+	SetDlgItemText(IDC_STATIC_PROP_BEST, MTR_TR(STR_PROP_BEST));
+	SetDlgItemText(IDC_STATIC_PROP_AVRG, MTR_TR(STR_PROP_AVRG));
+	SetDlgItemText(IDC_STATIC_PROP_WORST, MTR_TR(STR_PROP_WORST));
+	SetDlgItemText(IDOK, MTR_TR(STR_COMMON_OK));
 	
 	m_editIP.SetWindowText(ip);
 	m_editHost.SetWindowText(host);

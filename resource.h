@@ -41,6 +41,39 @@
 #define IDC_EDIT_MAX_LRU                1025
 #define IDC_MFCLINK1                    1026
 #define IDC_CHECK_DARKMODE              1027
+#define IDC_STATIC_HOST                 1028
+#define IDC_COMBO_LANGUAGE              1029
+#define IDC_STATIC_OPT_TITLE            1030
+#define IDC_STATIC_OPT_DESC             1031
+#define IDC_STATIC_OPT_INTERVAL         1032
+#define IDC_STATIC_OPT_SIZE             1033
+#define IDC_STATIC_OPT_MAXLRU           1034
+#define IDC_STATIC_OPT_LANG             1035
+#define IDC_STATIC_LIC_INFO             1036
+#define IDC_STATIC_LIC_DEV              1037
+#define IDC_STATIC_PROP_HOST_GRP        1038
+#define IDC_STATIC_PROP_NAME            1039
+#define IDC_STATIC_PROP_IP              1040
+#define IDC_STATIC_PROP_PKT_GRP         1041
+#define IDC_STATIC_PROP_SENT            1042
+#define IDC_STATIC_PROP_RECV            1043
+#define IDC_STATIC_PROP_LOSS            1044
+#define IDC_STATIC_PROP_PING_GRP        1045
+#define IDC_STATIC_PROP_LAST            1046
+#define IDC_STATIC_PROP_BEST            1047
+#define IDC_STATIC_PROP_AVRG            1048
+#define IDC_STATIC_PROP_WORST           1049
+#define IDC_STATIC_HELP_HEADER          1050
+#define IDC_STATIC_HELP_USAGE           1051
+#define IDC_STATIC_HELP_OPTIONS         1052
+#define IDC_STATIC_HELP_OPT_INT         1053
+#define IDC_STATIC_HELP_OPT_SIZE        1054
+#define IDC_STATIC_HELP_OPT_LRU         1055
+#define IDC_STATIC_HELP_OPT_NUM         1056
+#define IDC_STATIC_HELP_OPT_DARK        1057
+#define IDC_STATIC_HELP_OPT_LIGHT       1058
+#define IDC_STATIC_HELP_OPT_LANG        1059
+#define IDC_STATIC_HELP_OPT_HELP        1060
 
 // Next default values for new objects
 // 
@@ -48,7 +81,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        135
 #define _APS_NEXT_COMMAND_VALUE         32771
-#define _APS_NEXT_CONTROL_VALUE         1028
+#define _APS_NEXT_CONTROL_VALUE         1061
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

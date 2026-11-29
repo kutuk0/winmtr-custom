@@ -15,11 +15,13 @@
 
 #define WINMTR_DIALOG_TIMER 250
 #define WM_WINMTR_UPDATE (WM_APP + 1)
+#define WM_WINMTR_CLEAR_HISTORY (WM_APP + 2)
 
 #include "afxlinkctrl.h"
 #include "WinMTRStatusBar.h"
 #include "WinMTRNet.h"
 #include "WinMTRTheme.h"
+#include "WinMTRLang.h"
 
 //*****************************************************************************
 // CLASS:  WinMTRDialog
@@ -77,6 +79,7 @@ public:
 	int DisplayRedraw();
 	void Transit(STATES new_state);
 	void ApplyTheme(bool subclassControls);
+	void ApplyLanguage();
 
 	STATES				state;
 	STATE_TRANSITIONS	transition;
@@ -93,6 +96,8 @@ public:
 	bool				hasUseDNSFromCmdLine;
 	BOOL				darkMode;
 	bool				hasDarkModeFromCmdLine;
+	WinMTRLanguage		language;
+	bool				hasLanguageFromCmdLine;
 	WinMTRNet*			wmtrnet;
 	__int32				resolvedTargetAddr;
 	bool				hasResolvedTargetAddr;
@@ -103,6 +108,7 @@ public:
 	void SetMaxLRU(int mlru);
 	void SetUseDNS(BOOL udns);
 	void SetDarkMode(BOOL dm);
+	void SetLanguage(WinMTRLanguage lang);
 
 protected:
 	virtual void DoDataExchange(CDataExchange* pDX);
@@ -115,8 +121,15 @@ protected:
 	s_nethost m_cachedHosts[MAX_HOPS];
 	int m_cachedCount;
 	bool m_hasCachedDisplay;
+	bool m_userResized;
+	bool m_autoResizing;
+	int m_lastAutoHopCount;
+	int m_lastAutoHostColWidth;
 
 	WinMTRThemeControls m_themeControls;
+
+	void UpdateListColumnsWidth();
+	void AdjustWindowToFitHops(int displayHopCount, int maxHostTextWidth);
 
 	virtual BOOL OnInitDialog();
 	afx_msg void OnPaint();
@@ -144,11 +157,12 @@ public:
 	afx_msg void OnCbnSelendokComboHost();
 private:
 	void ClearHistory();
+	bool IsClearHistorySelected(bool requireText);
+	afx_msg LRESULT OnClearHistoryRequest(WPARAM wParam, LPARAM lParam);
 	void BuildTextReport(CString &out) const;
 	void BuildHtmlReport(CString &out) const;
 	void CopyStringToClipboard(const CString &source);
 public:
-	afx_msg void OnCbnCloseupComboHost();
 	afx_msg void OnTimer(UINT_PTR nIDEvent);
 	afx_msg void OnClose();
 	afx_msg void OnBnClickedCancel();

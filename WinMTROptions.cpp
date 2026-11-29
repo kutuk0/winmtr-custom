@@ -22,6 +22,7 @@ static char THIS_FILE[] = __FILE__;
 //*****************************************************************************
 BEGIN_MESSAGE_MAP(WinMTROptions, CDialog)
 	ON_BN_CLICKED(ID_LICENSE, OnLicense)
+	ON_CBN_SELCHANGE(IDC_COMBO_LANGUAGE, OnLanguageChanged)
 	ON_WM_ERASEBKGND()
 	ON_WM_CTLCOLOR()
 END_MESSAGE_MAP()
@@ -39,6 +40,7 @@ WinMTROptions::WinMTROptions(CWnd* pParent) : CDialog(WinMTROptions::IDD, pParen
 	maxLRU = DEFAULT_MAX_LRU;
 	useDNS = DEFAULT_DNS;
 	darkMode = TRUE;
+	language = WinMTRLang::Instance().GetLanguage();
 }
 
 WinMTROptions::~WinMTROptions()
@@ -60,7 +62,32 @@ void WinMTROptions::DoDataExchange(CDataExchange* pDX)
 	DDX_Control(pDX, IDC_EDIT_MAX_LRU, m_editMaxLRU);
 	DDX_Control(pDX, IDC_CHECK_DNS, m_checkDNS);
 	DDX_Control(pDX, IDC_CHECK_DARKMODE, m_checkDarkMode);
+	DDX_Control(pDX, IDC_COMBO_LANGUAGE, m_comboLanguage);
 	DDX_Control(pDX, IDC_MFCLINK1, m_linkAuthor);
+}
+
+
+//*****************************************************************************
+// WinMTROptions::ApplyLanguage
+//
+// 
+//*****************************************************************************
+void WinMTROptions::ApplyLanguage(WinMTRLanguage lang)
+{
+	WinMTRLang &L = WinMTRLang::Instance();
+	SetWindowText(L.GetFor(lang, STR_OPT_CAPTION));
+	SetDlgItemText(IDOK, L.GetFor(lang, STR_OPT_OK));
+	SetDlgItemText(IDCANCEL, L.GetFor(lang, STR_OPT_CANCEL));
+	SetDlgItemText(IDC_STATIC_OPT_TITLE, L.GetFor(lang, STR_OPT_TITLE));
+	SetDlgItemText(IDC_STATIC_OPT_DESC, L.GetFor(lang, STR_OPT_DESC));
+	SetDlgItemText(ID_LICENSE, L.GetFor(lang, STR_OPT_LICENSE_BTN));
+	SetDlgItemText(IDC_STATIC_OPT_INTERVAL, L.GetFor(lang, STR_OPT_INTERVAL));
+	SetDlgItemText(IDC_STATIC_OPT_SIZE, L.GetFor(lang, STR_OPT_PING_SIZE));
+	SetDlgItemText(IDC_STATIC_OPT_MAXLRU, L.GetFor(lang, STR_OPT_MAX_LRU));
+	SetDlgItemText(IDC_CHECK_DNS, L.GetFor(lang, STR_OPT_RESOLVE_NAMES));
+	SetDlgItemText(IDC_CHECK_DARKMODE, L.GetFor(lang, STR_OPT_DARK_MODE));
+	SetDlgItemText(IDC_STATIC_OPT_LANG, L.GetFor(lang, STR_OPT_LANGUAGE));
+	RedrawWindow(NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
 
@@ -87,8 +114,20 @@ BOOL WinMTROptions::OnInitDialog()
 	m_checkDNS.SetCheck(useDNS);
 	m_checkDarkMode.SetCheck(darkMode);
 
+	int idxEn = m_comboLanguage.AddString(WinMTRLang::Instance().GetFor(WINMTR_LANG_EN, STR_LANG_NAME_EN));
+	if (idxEn != CB_ERR) {
+		m_comboLanguage.SetItemData(idxEn, (DWORD_PTR)WINMTR_LANG_EN);
+	}
+	int idxTr = m_comboLanguage.AddString(WinMTRLang::Instance().GetFor(WINMTR_LANG_TR, STR_LANG_NAME_TR));
+	if (idxTr != CB_ERR) {
+		m_comboLanguage.SetItemData(idxTr, (DWORD_PTR)WINMTR_LANG_TR);
+	}
+	m_comboLanguage.SetCurSel((language == WINMTR_LANG_TR) ? idxTr : idxEn);
+
 	m_linkAuthor.SetURL(WINMTR_HOMEPAGE);
 	m_linkAuthor.SetWindowText(_T("kutuk0"));
+
+	ApplyLanguage(language);
 
 	WinMTRTheme &theme = WinMTRTheme::Instance();
 	theme.ApplyDialogTheme(this, m_themeControls, true);
@@ -97,10 +136,26 @@ BOOL WinMTROptions::OnInitDialog()
 	m_editMaxLRU.SetDarkMode(theme.IsDarkMode());
 	m_checkDNS.SetDarkMode(theme.IsDarkMode());
 	m_checkDarkMode.SetDarkMode(theme.IsDarkMode());
+	m_comboLanguage.SetDarkMode(theme.IsDarkMode());
 	theme.StyleLinkControl(m_linkAuthor, theme.BgColor());
 	
 	m_editInterval.SetFocus();
 	return FALSE;
+}
+
+
+//*****************************************************************************
+// WinMTROptions::OnLanguageChanged
+//
+// 
+//*****************************************************************************
+void WinMTROptions::OnLanguageChanged()
+{
+	int sel = m_comboLanguage.GetCurSel();
+	if (sel != CB_ERR) {
+		WinMTRLanguage selected = (WinMTRLanguage)m_comboLanguage.GetItemData(sel);
+		ApplyLanguage(selected);
+	}
 }
 
 
@@ -115,6 +170,11 @@ void WinMTROptions::OnOK()
 	
 	useDNS = m_checkDNS.GetCheck();
 	darkMode = m_checkDarkMode.GetCheck();
+
+	int sel = m_comboLanguage.GetCurSel();
+	if (sel != CB_ERR) {
+		language = (WinMTRLanguage)m_comboLanguage.GetItemData(sel);
+	}
 
 	m_editInterval.GetWindowText(tmpstr, sizeof(tmpstr));
 	interval = atof(tmpstr);
@@ -153,6 +213,10 @@ void WinMTROptions::OnOK()
 void WinMTROptions::OnLicense() 
 {
 	WinMTRLicense mtrlicense(this);
+	int sel = m_comboLanguage.GetCurSel();
+	if (sel != CB_ERR) {
+		mtrlicense.SetLanguage((WinMTRLanguage)m_comboLanguage.GetItemData(sel));
+	}
 	mtrlicense.DoModal();
 }
 

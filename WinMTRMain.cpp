@@ -25,6 +25,7 @@
 #include "WinMTRMain.h"
 #include "WinMTRDialog.h"
 #include "WinMTRHelp.h"
+#include "WinMTRLang.h"
 #include <algorithm>
 #include <iostream>
 
@@ -61,9 +62,12 @@ WinMTRMain::WinMTRMain()
 //*****************************************************************************
 BOOL WinMTRMain::InitInstance()
 {
+	WinMTRLanguage initialLang = WinMTRLang::LoadLanguageFromRegistry();
+	WinMTRLang::Instance().SetLanguage(initialLang);
+
 	if (!AfxSocketInit())
 	{
-		AfxMessageBox(IDP_SOCKETS_INIT_FAILED);
+		AfxMessageBox(MTR_TR(STR_ERR_SOCKETS_INIT));
 		return FALSE;
 	}
 
@@ -75,7 +79,9 @@ BOOL WinMTRMain::InitInstance()
 
 
 	WinMTRDialog mtrDialog;
+	mtrDialog.SetLanguage(initialLang);
 	m_pMainWnd = &mtrDialog;
+	m_nCmdShow = SW_SHOWNORMAL;
 
 	if (m_lpCmdLine && m_lpCmdLine[0] != '\0') {
 		std::string cmdCopy(m_lpCmdLine);
@@ -101,6 +107,15 @@ bool WinMTRMain::ParseCommandLineParams(LPTSTR cmd, WinMTRDialog *wmtrdlg)
 {
 	char value[1024];
 	std::string host_name = "";
+
+	if(GetParamValue(cmd, "lang",'g', value)) {
+		WinMTRLanguage cmdLang = WINMTR_LANG_EN;
+		if (WinMTRLang::ParseLanguageCode(value, cmdLang)) {
+			WinMTRLang::Instance().SetLanguage(cmdLang);
+			wmtrdlg->SetLanguage(cmdLang);
+			wmtrdlg->hasLanguageFromCmdLine = true;
+		}
+	}
 
 	if(GetParamValue(cmd, "help",'h', value)) {
 		WinMTRHelp mtrHelp;

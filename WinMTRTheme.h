@@ -118,6 +118,29 @@ private:
 };
 
 //*****************************************************************************
+// WinMTRComboListBox — subclass for the drop-down list of a combo box.
+// Provides smooth, bounded mouse-wheel scrolling and suppresses the native
+// "hover below the list" auto-scroll that runs away without a mouse button.
+//*****************************************************************************
+class WinMTRComboListBox : public CWnd
+{
+public:
+	WinMTRComboListBox();
+	virtual ~WinMTRComboListBox();
+
+	void HandleWheel(int delta);
+
+protected:
+	virtual LRESULT WindowProc(UINT message, WPARAM wParam, LPARAM lParam);
+
+private:
+	bool IsCursorInClient() const;
+
+	int   m_wheelAccum;
+	DWORD m_lastWheelTick;
+};
+
+//*****************************************************************************
 // WinMTRDarkComboBox
 //*****************************************************************************
 class WinMTRDarkComboBox : public CComboBox
@@ -127,18 +150,26 @@ public:
 	virtual ~WinMTRDarkComboBox();
 
 	void SetDarkMode(bool dark);
+	void SetVisibleDropItems(int count);
+	void UpdateDroppedWidth();
 
 protected:
+	virtual void PreSubclassWindow();
+
 	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
 	afx_msg void OnPaint();
 	afx_msg void OnSetFocus(CWnd* pOldWnd);
 	afx_msg void OnKillFocus(CWnd* pNewWnd);
 	afx_msg void OnEnable(BOOL bEnable);
+	afx_msg BOOL OnMouseWheel(UINT nFlags, short zDelta, CPoint pt);
 
 	DECLARE_MESSAGE_MAP()
 
 private:
+	void AttachListBox();
+
 	bool m_darkMode;
+	WinMTRComboListBox m_listBox;
 };
 
 //*****************************************************************************

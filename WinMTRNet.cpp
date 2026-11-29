@@ -5,6 +5,7 @@
 #include "WinMTRGlobal.h"
 #include "WinMTRNet.h"
 #include "WinMTRDialog.h"
+#include "WinMTRLang.h"
 #include <iostream>
 #include <sstream>
 #include <map>
@@ -135,27 +136,7 @@ void StoreDnsCache(__int32 netAddr, const std::string &name, bool positive)
 
 const char* GetIcmpErrorMessage(ULONG status)
 {
-	switch (status) {
-		case IP_BUF_TOO_SMALL:			return "Reply buffer too small.";
-		case IP_DEST_NET_UNREACHABLE:	return "Destination network unreachable.";
-		case IP_DEST_HOST_UNREACHABLE:	return "Destination host unreachable.";
-		case IP_DEST_PROT_UNREACHABLE:	return "Destination protocol unreachable.";
-		case IP_DEST_PORT_UNREACHABLE:	return "Destination port unreachable.";
-		case IP_NO_RESOURCES:			return "Insufficient IP resources were available.";
-		case IP_BAD_OPTION:				return "Bad IP option was specified.";
-		case IP_HW_ERROR:				return "Hardware error occurred.";
-		case IP_PACKET_TOO_BIG:			return "Packet was too big.";
-		case IP_REQ_TIMED_OUT:			return "Request timed out.";
-		case IP_BAD_REQ:				return "Bad request.";
-		case IP_BAD_ROUTE:				return "Bad route.";
-		case IP_TTL_EXPIRED_REASSEM:	return "The time to live expired during fragment reassembly.";
-		case IP_PARAM_PROBLEM:			return "Parameter problem.";
-		case IP_SOURCE_QUENCH:			return "Datagrams are arriving too fast to be processed and datagrams may have been discarded.";
-		case IP_OPTION_TOO_BIG:			return "An IP option was too big.";
-		case IP_BAD_DESTINATION:		return "Bad destination.";
-		case IP_GENERAL_FAILURE:
-		default:						return "General failure.";
-	}
+	return WinMTRLang::Instance().GetIcmpErrorMessage(status);
 }
 
 bool IsNonTimeoutIcmpStatusError(DWORD status)
@@ -304,7 +285,7 @@ WinMTRNet::WinMTRNet(WinMTRDialog *wp)
 
 	WSADATA wsaData;
 	if (WSAStartup(MAKEWORD(2, 2), &wsaData)) {
-		AfxMessageBox("Failed initializing windows sockets library!");
+		AfxMessageBox(MTR_TR(STR_ERR_WSA_STARTUP));
 		dnsState = new DnsSharedState(this, NULL, NULL, false);
 		return;
 	}
@@ -327,7 +308,7 @@ WinMTRNet::WinMTRNet(WinMTRDialog *wp)
 	if (hICMP_DLL == NULL) {
 		hICMP_DLL = LoadLibrary(_T("ICMP.DLL"));
 		if (hICMP_DLL == NULL) {
-			AfxMessageBox("Failed: Unable to locate ICMP.DLL!");
+			AfxMessageBox(MTR_TR(STR_ERR_ICMP_DLL_MISSING));
 			dnsState = new DnsSharedState(this, NULL, NULL, false);
 			return;
 		}
@@ -340,14 +321,14 @@ WinMTRNet::WinMTRNet(WinMTRDialog *wp)
 	}
 
 	if ((!lpfnIcmpCreateFile) || (!lpfnIcmpCloseHandle) || (!lpfnIcmpSendEcho)) {
-		AfxMessageBox("Wrong ICMP.DLL system library !");
+		AfxMessageBox(MTR_TR(STR_ERR_ICMP_DLL_WRONG));
 		dnsState = new DnsSharedState(this, NULL, NULL, false);
 		return;
 	}
 
 	hICMP = (HANDLE)lpfnIcmpCreateFile();
 	if (hICMP == INVALID_HANDLE_VALUE) {
-		AfxMessageBox("Error in ICMP.DLL !");
+		AfxMessageBox(MTR_TR(STR_ERR_ICMP_DLL_ERROR));
 		dnsState = new DnsSharedState(this, NULL, NULL, false);
 		return;
 	}

@@ -374,6 +374,7 @@ END_MESSAGE_MAP()
 //*****************************************************************************
 WinMTRLicense::WinMTRLicense(CWnd* pParent) : CDialog(WinMTRLicense::IDD, pParent)
 {
+	m_language = WinMTRLang::Instance().GetLanguage();
 }
 
 WinMTRLicense::~WinMTRLicense()
@@ -402,6 +403,12 @@ void WinMTRLicense::DoDataExchange(CDataExchange* pDX)
 BOOL WinMTRLicense::OnInitDialog() 
 {
 	CDialog::OnInitDialog();
+	WinMTRLang &L = WinMTRLang::Instance();
+	SetWindowText(L.GetFor(m_language, STR_LIC_CAPTION));
+	SetDlgItemText(IDC_STATIC_LIC_INFO, L.GetFor(m_language, STR_LIC_INFO));
+	SetDlgItemText(IDC_STATIC_LIC_DEV, L.GetFor(m_language, STR_LIC_DEVELOPED_BY));
+	SetDlgItemText(IDOK, L.GetFor(m_language, STR_COMMON_OK));
+
 	m_linkLicense.SetURL(WINMTR_HOMEPAGE);
 	m_linkLicense.SetWindowText(_T("kutuk0"));
 	WinMTRTheme::Instance().ApplyDialogTheme(this, m_themeControls, true);

@@ -596,6 +596,155 @@ void WinMTRDarkEdit::OnKillFocus(CWnd* pNewWnd)
 }
 
 //*****************************************************************************
+// WinMTRComboListBox
+//*****************************************************************************
+#ifndef WM_SYSTIMER
+#define WM_SYSTIMER 0x0118
+#endif
+#ifndef CB_SETMINVISIBLE
+#define CB_SETMINVISIBLE 0x1701
+#endif
+
+WinMTRComboListBox::WinMTRComboListBox()
+	: m_wheelAccum(0),
+	  m_lastWheelTick(0)
+{
+}
+
+WinMTRComboListBox::~WinMTRComboListBox()
+{
+}
+
+bool WinMTRComboListBox::IsCursorInClient() const
+{
+	if (!::IsWindow(m_hWnd)) return false;
+	POINT pt;
+	if (!::GetCursorPos(&pt)) return false;
+	::ScreenToClient(m_hWnd, &pt);
+	RECT rc;
+	::GetClientRect(m_hWnd, &rc);
+	return ::PtInRect(&rc, pt) != FALSE;
+}
+
+void WinMTRComboListBox::HandleWheel(int delta)
+{
+	if (!::IsWindow(m_hWnd) || delta == 0) return;
+
+	// Start a fresh gesture after a pause or on direction change, so leftover
+	// delta from a previous flick never "drags" the list in the wrong direction.
+	DWORD now = ::GetTickCount();
+	if ((now - m_lastWheelTick) > 400 || (m_wheelAccum != 0 && ((m_wheelAccum > 0) != (delta > 0)))) {
+		m_wheelAccum = 0;
+	}
+	m_lastWheelTick = now;
+
+	int count = (int)SendMessage(LB_GETCOUNT);
+	int itemH = (int)SendMessage(LB_GETITEMHEIGHT, 0);
+	CRect rc;
+	GetClientRect(&rc);
+	if (count <= 0 || itemH <= 0 || rc.Height() <= 0) {
+		m_wheelAccum = 0;
+		return;
+	}
+
+	int visible = rc.Height() / itemH;
+	if (visible < 1) visible = 1;
+	int maxTop = count - visible;
+	if (maxTop < 0) maxTop = 0;
+
+	UINT lines = 3;
+	::SystemParametersInfo(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+	if (lines == 0) {
+		m_wheelAccum = 0;
+		return;
+	}
+	int pageLines = (visible > 1) ? (visible - 1) : 1;
+	if (lines == WHEEL_PAGESCROLL || (int)lines > pageLines) {
+		lines = (UINT)pageLines;
+	}
+
+	// Accumulate high-resolution (touchpad / free-spin) deltas into whole lines
+	m_wheelAccum += delta;
+	int steps = (m_wheelAccum * (int)lines) / WHEEL_DELTA;
+	if (steps == 0) return;
+	m_wheelAccum -= (steps * WHEEL_DELTA) / (int)lines;
+
+	int top = (int)SendMessage(LB_GETTOPINDEX);
+	int newTop = top - steps;
+	if (newTop < 0) newTop = 0;
+	if (newTop > maxTop) newTop = maxTop;
+
+	if (newTop == top) {
+		// Hit the top/bottom edge: drop any remaining inertia immediately
+		m_wheelAccum = 0;
+		return;
+	}
+
+	SendMessage(LB_SETTOPINDEX, (WPARAM)newTop);
+
+	// Keep the highlighted item synced with the fully visible row under the cursor
+	// without posting WM_MOUSEMOVE (which could trigger native EnsureVisible auto-scroll).
+	POINT pt;
+	if (::GetCursorPos(&pt)) {
+		::ScreenToClient(m_hWnd, &pt);
+		if (rc.PtInRect(pt)) {
+			int relRow = pt.y / itemH;
+			if (relRow >= 0 && relRow < visible) {
+				int hoverIdx = newTop + relRow;
+				if (hoverIdx >= 0 && hoverIdx < count) {
+					SendMessage(LB_SETCURSEL, (WPARAM)hoverIdx);
+				}
+			}
+		}
+	}
+}
+
+LRESULT WinMTRComboListBox::WindowProc(UINT message, WPARAM wParam, LPARAM lParam)
+{
+	switch (message) {
+		case WM_SHOWWINDOW:
+		case WM_CAPTURECHANGED:
+			m_wheelAccum = 0;
+			break;
+
+		case WM_MOUSEWHEEL:
+			HandleWheel((short)HIWORD(wParam));
+			return 0;
+
+		case WM_MOUSEMOVE:
+		{
+			// Prevent native ComboLBox from starting runaway out-of-bounds auto-scroll
+			// whenever the cursor drifts outside the item client rect. Scrollbar thumb
+			// dragging uses WM_NCLBUTTONDOWN/SBTrack, and outside clicks use WM_LBUTTONDOWN.
+			RECT rc;
+			::GetClientRect(m_hWnd, &rc);
+			POINT pt = { (short)LOWORD(lParam), (short)HIWORD(lParam) };
+			if (!::PtInRect(&rc, pt)) {
+				return 0;
+			}
+			break;
+		}
+
+		case WM_TIMER:
+			// Kill any runaway auto-scroll timer immediately if not actively over items
+			if (::GetKeyState(VK_LBUTTON) >= 0 || !IsCursorInClient()) {
+				::KillTimer(m_hWnd, wParam);
+				return 0;
+			}
+			break;
+
+		case WM_SYSTIMER:
+			// Suppress native system auto-scroll timer ticks
+			if (::GetKeyState(VK_LBUTTON) >= 0 || !IsCursorInClient()) {
+				return 0;
+			}
+			break;
+	}
+
+	return CWnd::WindowProc(message, wParam, lParam);
+}
+
+//*****************************************************************************
 // WinMTRDarkComboBox
 //*****************************************************************************
 BEGIN_MESSAGE_MAP(WinMTRDarkComboBox, CComboBox)
@@ -604,6 +753,7 @@ BEGIN_MESSAGE_MAP(WinMTRDarkComboBox, CComboBox)
 	ON_WM_SETFOCUS()
 	ON_WM_KILLFOCUS()
 	ON_WM_ENABLE()
+	ON_WM_MOUSEWHEEL()
 END_MESSAGE_MAP()
 
 WinMTRDarkComboBox::WinMTRDarkComboBox()
@@ -613,12 +763,101 @@ WinMTRDarkComboBox::WinMTRDarkComboBox()
 
 WinMTRDarkComboBox::~WinMTRDarkComboBox()
 {
+	if (::IsWindow(m_listBox.GetSafeHwnd())) {
+		m_listBox.UnsubclassWindow();
+	}
+}
+
+void WinMTRDarkComboBox::PreSubclassWindow()
+{
+	CComboBox::PreSubclassWindow();
+	AttachListBox();
+}
+
+void WinMTRDarkComboBox::AttachListBox()
+{
+	if (!::IsWindow(m_hWnd) || ::IsWindow(m_listBox.GetSafeHwnd())) return;
+
+	COMBOBOXINFO cbi;
+	memset(&cbi, 0, sizeof(cbi));
+	cbi.cbSize = sizeof(cbi);
+	if (::GetComboBoxInfo(m_hWnd, &cbi) && cbi.hwndList && ::IsWindow(cbi.hwndList) &&
+		CWnd::FromHandlePermanent(cbi.hwndList) == NULL) {
+		m_listBox.SubclassWindow(cbi.hwndList);
+	}
+}
+
+void WinMTRDarkComboBox::SetVisibleDropItems(int count)
+{
+	if (!::IsWindow(m_hWnd) || count < 1) return;
+
+	// Common Controls v6 honours CB_SETMINVISIBLE; older versions use the window height
+	::SendMessage(m_hWnd, CB_SETMINVISIBLE, (WPARAM)count, 0);
+
+	int itemH = GetItemHeight(0);
+	int editH = GetItemHeight(-1);
+	if (itemH <= 0 || editH <= 0) return;
+
+	CRect rc;
+	GetWindowRect(&rc);
+	int dropH = editH + 8 + itemH * count + 2;
+	SetWindowPos(NULL, 0, 0, rc.Width(), dropH, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void WinMTRDarkComboBox::UpdateDroppedWidth()
+{
+	if (!::IsWindow(m_hWnd)) return;
+
+	CRect rc;
+	GetWindowRect(&rc);
+	int maxWidth = rc.Width();
+
+	int count = GetCount();
+	if (count > 0) {
+		CClientDC dc(this);
+		CFont *pFont = GetFont();
+		CFont *pOldFont = pFont ? dc.SelectObject(pFont) : NULL;
+
+		int pad = ::GetSystemMetrics(SM_CXVSCROLL) + 16;
+		CString itemText;
+		for (int i = 0; i < count; i++) {
+			GetLBText(i, itemText);
+			CSize sz = dc.GetTextExtent(itemText);
+			if (sz.cx + pad > maxWidth) {
+				maxWidth = sz.cx + pad;
+			}
+		}
+
+		if (pOldFont) {
+			dc.SelectObject(pOldFont);
+		}
+	}
+
+	if (maxWidth > 420) {
+		maxWidth = 420;
+	}
+	SetDroppedWidth(maxWidth);
+}
+
+BOOL WinMTRDarkComboBox::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt)
+{
+	(void)nFlags;
+	(void)pt;
+	// Dropped: route wheel to our bounded list scroller.
+	// Closed: swallow it, so wheel / touchpad inertia never silently cycles the
+	// selected host (which could land on the "Clear History" entry).
+	if (GetDroppedState()) {
+		AttachListBox();
+		m_listBox.HandleWheel(zDelta);
+	}
+	return TRUE;
 }
 
 void WinMTRDarkComboBox::SetDarkMode(bool dark)
 {
 	m_darkMode = dark;
 	if (!::IsWindow(m_hWnd)) return;
+	AttachListBox();
 
 	COMBOBOXINFO cbi;
 	memset(&cbi, 0, sizeof(cbi));
@@ -665,9 +904,11 @@ void WinMTRDarkComboBox::OnPaint()
 	memset(&cbi, 0, sizeof(cbi));
 	cbi.cbSize = sizeof(cbi);
 	CRect rcBtn(rc.right - 18, rc.top + 1, rc.right - 1, rc.bottom - 1);
+	bool hasEditChild = false;
 
 	if (::GetComboBoxInfo(m_hWnd, &cbi)) {
-		if (cbi.hwndItem && ::IsWindow(cbi.hwndItem)) {
+		if (cbi.hwndItem && cbi.hwndItem != m_hWnd && ::IsWindow(cbi.hwndItem)) {
+			hasEditChild = true;
 			if (::GetFocus() == cbi.hwndItem) {
 				focused = true;
 			}
@@ -689,6 +930,29 @@ void WinMTRDarkComboBox::OnPaint()
 	dc.FillSolidRect(&rc, surfaceClr);
 	dc.FillSolidRect(&rcBtn, btnBgClr);
 	dc.FillSolidRect(rcBtn.left, rcBtn.top + 1, 1, rcBtn.Height() - 2, theme.BorderColor());
+
+	if (!hasEditChild) {
+		CString text;
+		int sel = GetCurSel();
+		if (sel != CB_ERR) {
+			GetLBText(sel, text);
+		} else {
+			GetWindowText(text);
+		}
+		if (!text.IsEmpty()) {
+			CFont *pFont = GetFont();
+			CFont *pOldFont = pFont ? dc.SelectObject(pFont) : NULL;
+			dc.SetBkMode(TRANSPARENT);
+			dc.SetTextColor(disabled ? theme.MutedTextColor() : theme.TextColor());
+
+			CRect rcText(rc.left + 5, rc.top + 1, rcBtn.left - 3, rc.bottom - 1);
+			dc.DrawText(text, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+			if (pOldFont) {
+				dc.SelectObject(pOldFont);
+			}
+		}
+	}
 
 	// Draw centered dropdown chevron
 	int cx = (rcBtn.left + rcBtn.right) / 2;

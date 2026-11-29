@@ -46,6 +46,28 @@ void AppendHtmlEscaped(std::string &dest, const char *src)
 	}
 }
 
+void AppendRightAligned(std::string &dest, const char *text, int width)
+{
+	int dispLen = WinMTRLang::DisplayLength(text);
+	for (int i = dispLen; i < width; i++) {
+		dest += ' ';
+	}
+	if (text) {
+		dest += text;
+	}
+}
+
+void AppendCentered(std::string &dest, const char *text, int width)
+{
+	int dispLen = WinMTRLang::DisplayLength(text);
+	int padTotal = (width > dispLen) ? (width - dispLen) : 0;
+	int padLeft = padTotal / 2;
+	int padRight = padTotal - padLeft;
+	for (int i = 0; i < padLeft; i++) dest += ' ';
+	if (text) dest += text;
+	for (int i = 0; i < padRight; i++) dest += ' ';
+}
+
 } // namespace
 
 unsigned __stdcall PingThread(void *p);
@@ -72,7 +94,7 @@ BEGIN_MESSAGE_MAP(WinMTRDialog, CDialog)
 	ON_NOTIFY(NM_CUSTOMDRAW, IDC_LIST_MTR, &WinMTRDialog::OnNMCustomdrawListMtr)
 	ON_CBN_SELCHANGE(IDC_COMBO_HOST, &WinMTRDialog::OnCbnSelchangeComboHost)
 	ON_CBN_SELENDOK(IDC_COMBO_HOST, &WinMTRDialog::OnCbnSelendokComboHost)
-	ON_CBN_CLOSEUP(IDC_COMBO_HOST, &WinMTRDialog::OnCbnCloseupComboHost)
+	ON_MESSAGE(WM_WINMTR_CLEAR_HISTORY, &WinMTRDialog::OnClearHistoryRequest)
 	ON_WM_TIMER()
 	ON_WM_CLOSE()
 	ON_BN_CLICKED(IDCANCEL, &WinMTRDialog::OnBnClickedCancel)
@@ -95,6 +117,7 @@ WinMTRDialog::WinMTRDialog(CWnd* pParent)
 	msz_defaulthostname[0] = '\0';
 	useDNS = DEFAULT_DNS;
 	darkMode = TRUE;
+	language = WinMTRLang::Instance().GetLanguage();
 	interval = DEFAULT_INTERVAL;
 	pingsize = DEFAULT_PING_SIZE;
 	maxLRU = DEFAULT_MAX_LRU;
@@ -105,6 +128,7 @@ WinMTRDialog::WinMTRDialog(CWnd* pParent)
 	hasMaxLRUFromCmdLine = false;
 	hasUseDNSFromCmdLine = false;
 	hasDarkModeFromCmdLine = false;
+	hasLanguageFromCmdLine = false;
 
 	resolvedTargetAddr = 0;
 	hasResolvedTargetAddr = false;
@@ -112,6 +136,10 @@ WinMTRDialog::WinMTRDialog(CWnd* pParent)
 	memset(m_cachedHosts, 0, sizeof(m_cachedHosts));
 	m_cachedCount = 0;
 	m_hasCachedDisplay = false;
+	m_userResized = false;
+	m_autoResizing = false;
+	m_lastAutoHopCount = 0;
+	m_lastAutoHostColWidth = 0;
 
 	traceThreadMutex = CreateMutex(NULL, FALSE, NULL);
 	hTraceDoneEvent = CreateEvent(NULL, TRUE, TRUE, NULL);
@@ -161,9 +189,9 @@ BOOL WinMTRDialog::OnInitDialog()
 	CDialog::OnInitDialog();
 
 	#ifndef  _WIN64
-	char caption[] = {"WinMTR v1.0.0 (32-bit) by kutuk0"};
+	char caption[] = {"WinMTR v1.1.0 (32-bit) by kutuk0"};
 	#else
-	char caption[] = {"WinMTR v1.0.0 (64-bit) by kutuk0"};
+	char caption[] = {"WinMTR v1.1.0 (64-bit) by kutuk0"};
 	#endif
 
 	SetTimer(1, WINMTR_DIALOG_TIMER, NULL);
@@ -173,7 +201,7 @@ BOOL WinMTRDialog::OnInitDialog()
 	SetIcon(m_hIcon, FALSE);
 	
 	if(!statusBar.Create( this ))
-		AfxMessageBox("Error creating status bar");
+		AfxMessageBox(MTR_TR(STR_ERR_STATUSBAR_CREATE));
 	statusBar.GetStatusBarCtrl().SetMinHeight(23);
 		
 	UINT sbi[1];
@@ -189,7 +217,7 @@ BOOL WinMTRDialog::OnInitDialog()
 		m_linkStatus.SetURL(WINMTR_HOMEPAGE);
 			
 		if(!statusBar.AddPane(1234,1)) {
-			AfxMessageBox(_T("Pane index out of range\nor pane with same ID already exists in the status bar"), MB_ICONERROR);
+			AfxMessageBox(MTR_TR(STR_ERR_STATUSBAR_PANE), MB_ICONERROR);
 			return FALSE;
 		}
 			
@@ -204,7 +232,7 @@ BOOL WinMTRDialog::OnInitDialog()
 	m_listMTR.SetExtendedStyle(m_listMTR.GetExtendedStyle() | LVS_EX_DOUBLEBUFFER | LVS_EX_FULLROWSELECT);
 
 	for(int i = 0; i< MTR_NR_COLS; i++)
-		m_listMTR.InsertColumn(i, MTR_COLS[i], LVCFMT_LEFT, MTR_COL_LENGTH[i] , -1);
+		m_listMTR.InsertColumn(i, WinMTRLang::Instance().GetColumnName(i), LVCFMT_LEFT, MTR_COL_LENGTH[i] , -1);
 
 	CHeaderCtrl *pHdr = m_listMTR.GetHeaderCtrl();
 	if (pHdr && ::IsWindow(pHdr->GetSafeHwnd())) {
@@ -238,18 +266,60 @@ BOOL WinMTRDialog::OnInitDialog()
 		pwndChild = pwndChild->GetNextWindow();
 	}
 
-	// Adjust the dialog window dimensions
+	// Adjust the dialog window dimensions to a clean, non-maximized default size
+	if (IsZoomed()) {
+		ShowWindow(SW_RESTORE);
+	}
+	ModifyStyle(WS_MAXIMIZE, 0);
+
+	MONITORINFO mi;
+	memset(&mi, 0, sizeof(mi));
+	mi.cbSize = sizeof(mi);
+	HMONITOR hMon = ::MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTOPRIMARY);
+	CRect rcWork(0, 0, ::GetSystemMetrics(SM_CXSCREEN), ::GetSystemMetrics(SM_CYSCREEN));
+	if (hMon && ::GetMonitorInfo(hMon, &mi)) {
+		rcWork = mi.rcWork;
+	}
+
 	CRect rcWindow;
 	GetWindowRect(rcWindow);
-	rcWindow.right += rcClientStart.Width() - rcClientNow.Width();
-	rcWindow.bottom += rcClientStart.Height() - rcClientNow.Height();
-	MoveWindow(rcWindow, FALSE);
+	int baseHeight = rcWindow.Height() + (rcClientStart.Height() - rcClientNow.Height());
+	int targetWidth = 820;
+	int targetHeight = (baseHeight > 380) ? baseHeight : 380;
+
+	int maxWorkW = rcWork.Width() - 40;
+	int maxWorkH = rcWork.Height() - 60;
+	if (maxWorkW > 640 && targetWidth > maxWorkW) targetWidth = maxWorkW;
+	if (maxWorkH > 300 && targetHeight > maxWorkH) targetHeight = maxWorkH;
+
+	int posX = rcWork.left + (rcWork.Width() - targetWidth) / 2;
+	int posY = rcWork.top + (rcWork.Height() - targetHeight) / 2;
+
+	m_autoResizing = true;
+	SetWindowPos(NULL, posX, posY, targetWidth, targetHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+	m_autoResizing = false;
 
 	// And position the control bars
 	RepositionBars(AFX_IDW_CONTROLBAR_FIRST, AFX_IDW_CONTROLBAR_LAST, 0);
+	UpdateListColumnsWidth();
 
 	InitRegistry();
+	m_comboHost.SetVisibleDropItems(14);
+	m_comboHost.UpdateDroppedWidth();
+	ApplyLanguage();
 	ApplyTheme(true);
+
+	// First ShowWindow consumes STARTUPINFO.wShowWindow (which may be SW_SHOWMAXIMIZED).
+	// If Windows forced maximization, immediately restore and apply our normal centered rect.
+	ShowWindow(SW_SHOWNORMAL);
+	if (IsZoomed()) {
+		m_autoResizing = true;
+		ShowWindow(SW_RESTORE);
+		SetWindowPos(NULL, posX, posY, targetWidth, targetHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+		m_autoResizing = false;
+		RepositionBars(AFX_IDW_CONTROLBAR_FIRST, AFX_IDW_CONTROLBAR_LAST, 0);
+		UpdateListColumnsWidth();
+	}
 
 	if (m_autostart) {
 		m_comboHost.SetWindowText(msz_defaulthostname);
@@ -280,6 +350,62 @@ void WinMTRDialog::ApplyTheme(bool subclassControls)
 
 	theme.StyleLinkControl(m_linkStatus, theme.StatusBgColor());
 	statusBar.Invalidate(TRUE);
+}
+
+void WinMTRDialog::ApplyLanguage()
+{
+	WinMTRLang &L = WinMTRLang::Instance();
+	L.SetLanguage(language);
+
+	SetDlgItemText(IDC_STATIC_HOST, L.Get(STR_MAIN_HOST_LABEL));
+	SetDlgItemText(ID_RESTART, (state == IDLE) ? L.Get(STR_MAIN_START) : L.Get(STR_MAIN_STOP));
+	SetDlgItemText(ID_OPTIONS, L.Get(STR_MAIN_OPTIONS));
+	SetDlgItemText(IDCANCEL, L.Get(STR_MAIN_EXIT));
+	SetDlgItemText(ID_CTTC, L.Get(STR_MAIN_COPY_TEXT));
+	SetDlgItemText(ID_CHTC, L.Get(STR_MAIN_COPY_HTML));
+	SetDlgItemText(ID_EXPT, L.Get(STR_MAIN_EXPORT_TEXT));
+	SetDlgItemText(ID_EXPH, L.Get(STR_MAIN_EXPORT_HTML));
+
+	if (::IsWindow(m_listMTR.m_hWnd)) {
+		for (int i = 0; i < MTR_NR_COLS; i++) {
+			LVCOLUMN lvc;
+			memset(&lvc, 0, sizeof(lvc));
+			lvc.mask = LVCF_TEXT;
+			lvc.pszText = const_cast<LPSTR>(L.GetColumnName(i));
+			m_listMTR.SetColumn(i, &lvc);
+		}
+		if (::IsWindow(m_listHeader.GetSafeHwnd())) {
+			m_listHeader.Invalidate(FALSE);
+		}
+	}
+
+	if (::IsWindow(m_comboHost.m_hWnd)) {
+		CString currentText;
+		m_comboHost.GetWindowText(currentText);
+		int count = m_comboHost.GetCount();
+		if (count > 0) {
+			m_comboHost.DeleteString(count - 1);
+		}
+		m_comboHost.AddString(L.Get(STR_MAIN_CLEAR_HISTORY));
+		m_comboHost.SetWindowText(currentText);
+	}
+
+	if (::IsWindow(statusBar.m_hWnd)) {
+		if (state == TRACING) {
+			statusBar.SetPaneText(0, L.Get(STR_STATUS_TRACING));
+		} else if (state == STOPPING || state == EXIT) {
+			statusBar.SetPaneText(0, L.Get(STR_STATUS_STOPPING));
+		} else {
+			statusBar.SetPaneText(0, L.Get(STR_STATUS_READY));
+		}
+	}
+
+	if (::IsWindow(m_listMTR.m_hWnd) && m_listMTR.GetItemCount() > 0) {
+		m_hasCachedDisplay = false;
+		DisplayRedraw();
+	}
+
+	RedrawWindow(NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
 //*****************************************************************************
@@ -376,6 +502,24 @@ BOOL WinMTRDialog::InitRegistry()
 		if(!hasDarkModeFromCmdLine) darkMode = (tmp_dword != 0) ? TRUE : FALSE;
 	}
 
+	{
+		char langBuf[32];
+		DWORD langSize = sizeof(langBuf) - 1;
+		DWORD langType = 0;
+		if (RegQueryValueEx(hKey_v, "Language", 0, &langType, (LPBYTE)langBuf, &langSize) != ERROR_SUCCESS ||
+			(langType != REG_SZ && langType != REG_EXPAND_SZ) || langSize == 0) {
+			const char* code = WinMTRLang::LanguageToCode(language);
+			RegSetValueEx(hKey_v, "Language", 0, REG_SZ, (const unsigned char *)code, (DWORD)(strlen(code) + 1));
+		} else {
+			langBuf[langSize] = '\0';
+			WinMTRLanguage regLang = WINMTR_LANG_EN;
+			if (!hasLanguageFromCmdLine && WinMTRLang::ParseLanguageCode(langBuf, regLang)) {
+				language = regLang;
+				WinMTRLang::Instance().SetLanguage(language);
+			}
+		}
+	}
+
 	RegCloseKey(hKey_v);
 	hKey_v = NULL;
 
@@ -417,7 +561,7 @@ BOOL WinMTRDialog::InitRegistry()
 			}
 		}
 	}
-	m_comboHost.AddString(CString((LPCSTR)IDS_STRING_CLEAR_HISTORY));
+	m_comboHost.AddString(MTR_TR(STR_MAIN_CLEAR_HISTORY));
 	m_comboHost.SetRedraw(TRUE);
 	m_comboHost.Invalidate();
 
@@ -435,14 +579,158 @@ BOOL WinMTRDialog::InitRegistry()
 void WinMTRDialog::OnSizing(UINT fwSide, LPRECT pRect) 
 {
 	CDialog::OnSizing(fwSide, pRect);
+	if (!m_autoResizing) {
+		m_userResized = true;
+	}
 
 	int iWidth = (pRect->right)-(pRect->left);
 	int iHeight = (pRect->bottom)-(pRect->top);
 
-	if (iWidth < 600)
-		pRect->right = pRect->left + 600;
-	if (iHeight <250)
-		pRect->bottom = pRect->top + 250;
+	if (iWidth < 640)
+		pRect->right = pRect->left + 640;
+	if (iHeight < 280)
+		pRect->bottom = pRect->top + 280;
+}
+
+
+void WinMTRDialog::UpdateListColumnsWidth()
+{
+	if (!::IsWindow(m_listMTR.m_hWnd)) return;
+
+	CRect rcListClient;
+	m_listMTR.GetClientRect(&rcListClient);
+	if (rcListClient.Width() <= 0) return;
+
+	int numericTotal = 0;
+	for (int col = 1; col < MTR_NR_COLS; col++) {
+		numericTotal += m_listMTR.GetColumnWidth(col);
+	}
+
+	int hostWidth = rcListClient.Width() - numericTotal - 2;
+	int minHostWidth = (m_lastAutoHostColWidth > 220) ? m_lastAutoHostColWidth : 220;
+	if (hostWidth < minHostWidth) {
+		hostWidth = minHostWidth;
+	}
+
+	if (m_listMTR.GetColumnWidth(0) != hostWidth) {
+		m_listMTR.SetColumnWidth(0, hostWidth);
+	}
+}
+
+
+void WinMTRDialog::AdjustWindowToFitHops(int displayHopCount, int maxHostTextWidth)
+{
+	if (!::IsWindow(m_hWnd) || !::IsWindow(m_listMTR.m_hWnd)) return;
+	if (IsIconic() || IsZoomed()) return;
+
+	int desiredHostCol = maxHostTextWidth + 24;
+	if (desiredHostCol < MTR_COL_LENGTH[0]) {
+		desiredHostCol = MTR_COL_LENGTH[0];
+	}
+	if (desiredHostCol > 520) {
+		desiredHostCol = 520;
+	}
+
+	bool hostGrew = (desiredHostCol > m_lastAutoHostColWidth + 4);
+	bool hopCountChanged = (displayHopCount != m_lastAutoHopCount);
+
+	if (!hostGrew && !hopCountChanged) {
+		return;
+	}
+
+	if (hostGrew) {
+		m_lastAutoHostColWidth = desiredHostCol;
+	}
+	m_lastAutoHopCount = displayHopCount;
+
+	if (m_userResized) {
+		UpdateListColumnsWidth();
+		return;
+	}
+
+	MONITORINFO mi;
+	memset(&mi, 0, sizeof(mi));
+	mi.cbSize = sizeof(mi);
+	HMONITOR hMon = ::MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST);
+	CRect rcWork(0, 0, ::GetSystemMetrics(SM_CXSCREEN), ::GetSystemMetrics(SM_CYSCREEN));
+	if (hMon && ::GetMonitorInfo(hMon, &mi)) {
+		rcWork = mi.rcWork;
+	}
+
+	CRect rcWin, rcListWin, rcListClient;
+	GetWindowRect(&rcWin);
+	m_listMTR.GetWindowRect(&rcListWin);
+	m_listMTR.GetClientRect(&rcListClient);
+
+	// Calculate vertical size needed to show all hops cleanly
+	int headerHeight = 24;
+	CHeaderCtrl *pHdr = m_listMTR.GetHeaderCtrl();
+	if (pHdr && ::IsWindow(pHdr->GetSafeHwnd())) {
+		CRect rcHdr;
+		pHdr->GetWindowRect(&rcHdr);
+		if (rcHdr.Height() > 0) headerHeight = rcHdr.Height();
+	}
+
+	int rowHeight = 18;
+	if (m_listMTR.GetItemCount() > 0) {
+		CRect rcItem;
+		if (m_listMTR.GetItemRect(0, &rcItem, LVIR_BOUNDS) && rcItem.Height() > 0) {
+			rowHeight = rcItem.Height();
+		}
+	}
+
+	int effectiveRows = (displayHopCount > 0) ? displayHopCount : 6;
+	int neededListClientH = headerHeight + effectiveRows * rowHeight + 8;
+	int listNonClientH = rcListWin.Height() - rcListClient.Height();
+	if (listNonClientH < 2) listNonClientH = 2;
+	int chromeH = rcWin.Height() - rcListWin.Height();
+	int targetWinH = chromeH + neededListClientH + listNonClientH;
+
+	int minWinH = 340;
+	int maxWinH = rcWork.Height() - 40;
+	if (maxWinH < minWinH) maxWinH = minWinH;
+	if (targetWinH < minWinH) targetWinH = minWinH;
+	if (targetWinH > maxWinH) targetWinH = maxWinH;
+
+	// Calculate horizontal size needed to fit full Hostname + all numeric columns
+	int numericTotal = 0;
+	for (int col = 1; col < MTR_NR_COLS; col++) {
+		numericTotal += m_listMTR.GetColumnWidth(col);
+	}
+	int vScrollReserve = (chromeH + neededListClientH + listNonClientH > maxWinH) ? (::GetSystemMetrics(SM_CXVSCROLL) + 4) : 4;
+	int neededListClientW = m_lastAutoHostColWidth + numericTotal + vScrollReserve;
+	int chromeW = rcWin.Width() - rcListClient.Width();
+	int targetWinW = chromeW + neededListClientW;
+	if (targetWinW < rcWin.Width()) {
+		targetWinW = rcWin.Width();
+	}
+	int maxWinW = rcWork.Width() - 40;
+	if (maxWinW > 640 && targetWinW > maxWinW) {
+		targetWinW = maxWinW;
+	}
+
+	if (targetWinW != rcWin.Width() || targetWinH != rcWin.Height()) {
+		int newLeft = rcWin.left;
+		int newTop = rcWin.top;
+		if (newLeft + targetWinW > rcWork.right) {
+			newLeft = rcWork.right - targetWinW;
+		}
+		if (newLeft < rcWork.left) {
+			newLeft = rcWork.left;
+		}
+		if (newTop + targetWinH > rcWork.bottom) {
+			newTop = rcWork.bottom - targetWinH;
+		}
+		if (newTop < rcWork.top) {
+			newTop = rcWork.top;
+		}
+
+		m_autoResizing = true;
+		SetWindowPos(NULL, newLeft, newTop, targetWinW, targetWinH, SWP_NOZORDER | SWP_NOACTIVATE);
+		m_autoResizing = false;
+	}
+
+	UpdateListColumnsWidth();
 }
 
 
@@ -469,7 +757,7 @@ void WinMTRDialog::OnSize(UINT nType, int cx, int cy)
 				   0, reposQuery, rcAvail);
 
 	CRect lb;
-	HDWP hdwp = ::BeginDeferWindowPos(6);
+	HDWP hdwp = ::BeginDeferWindowPos(7);
 	
 	if (::IsWindow(m_staticS.m_hWnd)) {
 		m_staticS.GetWindowRect(&lb);
@@ -483,21 +771,33 @@ void WinMTRDialog::OnSize(UINT nType, int cx, int cy)
 		if (hdwp) hdwp = ::DeferWindowPos(hdwp, m_staticJ.m_hWnd, NULL, lb.TopLeft().x, lb.TopLeft().y, r.Width() - 21, lb.Height(), SWP_NOMOVE | SWP_NOZORDER);
 	}
 
+	int exitBtnW = 74;
 	if (::IsWindow(m_buttonExit.m_hWnd)) {
 		m_buttonExit.GetWindowRect(&lb);
 		ScreenToClient(&lb);
+		exitBtnW = lb.Width();
 		if (hdwp) hdwp = ::DeferWindowPos(hdwp, m_buttonExit.m_hWnd, NULL, r.Width() - lb.Width()-21, lb.TopLeft().y, lb.Width(), lb.Height(), SWP_NOSIZE | SWP_NOZORDER);
 	}
+
+	if (::IsWindow(m_buttonOptions.m_hWnd)) {
+		m_buttonOptions.GetWindowRect(&lb);
+		ScreenToClient(&lb);
+		int optX = r.Width() - 21 - exitBtnW - 8 - lb.Width();
+		if (hdwp) hdwp = ::DeferWindowPos(hdwp, m_buttonOptions.m_hWnd, NULL, optX, lb.TopLeft().y, lb.Width(), lb.Height(), SWP_NOSIZE | SWP_NOZORDER);
+	}
 	
+	int expHBtnW = 74;
 	if (::IsWindow(m_buttonExpH.m_hWnd)) {
 		m_buttonExpH.GetWindowRect(&lb);
 		ScreenToClient(&lb);
+		expHBtnW = lb.Width();
 		if (hdwp) hdwp = ::DeferWindowPos(hdwp, m_buttonExpH.m_hWnd, NULL, r.Width() - lb.Width()-21, lb.TopLeft().y, lb.Width(), lb.Height(), SWP_NOSIZE | SWP_NOZORDER);
 	}
 	if (::IsWindow(m_buttonExpT.m_hWnd)) {
 		m_buttonExpT.GetWindowRect(&lb);
 		ScreenToClient(&lb);
-		if (hdwp) hdwp = ::DeferWindowPos(hdwp, m_buttonExpT.m_hWnd, NULL, r.Width() - lb.Width()- 103, lb.TopLeft().y, lb.Width(), lb.Height(), SWP_NOSIZE | SWP_NOZORDER);
+		int expTX = r.Width() - 21 - expHBtnW - 8 - lb.Width();
+		if (hdwp) hdwp = ::DeferWindowPos(hdwp, m_buttonExpT.m_hWnd, NULL, expTX, lb.TopLeft().y, lb.Width(), lb.Height(), SWP_NOSIZE | SWP_NOZORDER);
 	}
 
 	if (::IsWindow(m_listMTR.m_hWnd)) {
@@ -513,6 +813,7 @@ void WinMTRDialog::OnSize(UINT nType, int cx, int cy)
 	}
 
 	RepositionBars(AFX_IDW_CONTROLBAR_FIRST, AFX_IDW_CONTROLBAR_LAST, 0);
+	UpdateListColumnsWidth();
 	Invalidate(TRUE);
 }
 
@@ -660,7 +961,8 @@ void WinMTRDialog::OnDblclkList(NMHDR* pNMHDR, LRESULT* pResult)
 					strncpy(wmtrprop.comment, h.name, sizeof(wmtrprop.comment) - 1);
 					wmtrprop.comment[sizeof(wmtrprop.comment) - 1] = '\0';
 				} else {
-					strcpy(wmtrprop.comment, "No response from host.");
+					strncpy(wmtrprop.comment, MTR_TR(STR_HOST_NO_RESPONSE_DOT), sizeof(wmtrprop.comment) - 1);
+					wmtrprop.comment[sizeof(wmtrprop.comment) - 1] = '\0';
 				}
 
 				wmtrprop.pck_sent = h.xmit;
@@ -677,7 +979,8 @@ void WinMTRDialog::OnDblclkList(NMHDR* pNMHDR, LRESULT* pResult)
 					WinMTRNet::FormatIPv4(h.addr, wmtrprop.host, sizeof(wmtrprop.host));
 				}
 				WinMTRNet::FormatIPv4(h.addr, wmtrprop.ip, sizeof(wmtrprop.ip));
-				strcpy(wmtrprop.comment , "Host alive.");
+				strncpy(wmtrprop.comment, MTR_TR(STR_HOST_ALIVE), sizeof(wmtrprop.comment) - 1);
+				wmtrprop.comment[sizeof(wmtrprop.comment) - 1] = '\0';
 
 				wmtrprop.ping_avrg = (h.returned == 0) ? 0.0f : (float)((double)h.total / (double)h.returned);
 				wmtrprop.ping_last = (float)h.last; 
@@ -756,6 +1059,11 @@ void WinMTRDialog::SetDarkMode(BOOL dm)
 	darkMode = dm;
 }
 
+void WinMTRDialog::SetLanguage(WinMTRLanguage lang)
+{
+	language = lang;
+}
+
 
 
 
@@ -767,8 +1075,7 @@ void WinMTRDialog::SetDarkMode(BOOL dm)
 void WinMTRDialog::OnRestart() 
 {
 	// If clear history is selected, just clear the registry and listbox and return
-	int curSel = m_comboHost.GetCurSel();
-	if(curSel != CB_ERR && curSel == m_comboHost.GetCount() - 1) {
+	if (IsClearHistorySelected(true)) {
 		ClearHistory();
 		return;
 	}
@@ -781,7 +1088,7 @@ void WinMTRDialog::OnRestart()
 		sHost.TrimRight();
       
 		if(sHost.IsEmpty()) {
-			AfxMessageBox("No host specified!");
+			AfxMessageBox(MTR_TR(STR_ERR_NO_HOST));
 			m_comboHost.SetFocus();
 			return ;
 		}
@@ -790,11 +1097,15 @@ void WinMTRDialog::OnRestart()
 			m_listMTR.DeleteAllItems();
 			m_cachedCount = 0;
 			m_hasCachedDisplay = false;
+			m_userResized = false;
+			m_lastAutoHopCount = 0;
+			m_lastAutoHostColWidth = 0;
 
 			if(maxLRU > 0 && m_comboHost.FindStringExact(-1, sHost) == CB_ERR) {
 				int insertPos = m_comboHost.GetCount() - 1;
 				if (insertPos < 0) insertPos = 0;
 				m_comboHost.InsertString(insertPos, sHost);
+				m_comboHost.UpdateDroppedWidth();
 
 				HKEY hKey = NULL;
 				DWORD tmp_dword;
@@ -836,6 +1147,7 @@ void WinMTRDialog::OnOptions()
 	optDlg.SetMaxLRU(maxLRU);
 	optDlg.SetUseDNS(useDNS);
 	optDlg.SetDarkMode(darkMode);
+	optDlg.SetLanguage(language);
 
 	if(IDOK == optDlg.DoModal()) {
 
@@ -844,6 +1156,7 @@ void WinMTRDialog::OnOptions()
 		maxLRU = optDlg.GetMaxLRU();
 		useDNS = optDlg.GetUseDNS();
 		BOOL newDarkMode = optDlg.GetDarkMode();
+		WinMTRLanguage newLanguage = optDlg.GetLanguage();
 
 		HKEY hKey = NULL;
 		DWORD tmp_dword;
@@ -862,6 +1175,8 @@ void WinMTRDialog::OnOptions()
 			RegSetValueEx(hKey,"Interval", 0, REG_DWORD, (const unsigned char *)&tmp_dword, sizeof(DWORD));
 			tmp_dword = newDarkMode ? 1 : 0;
 			RegSetValueEx(hKey,"DarkMode", 0, REG_DWORD, (const unsigned char *)&tmp_dword, sizeof(DWORD));
+			const char* langCode = WinMTRLang::LanguageToCode(newLanguage);
+			RegSetValueEx(hKey,"Language", 0, REG_SZ, (const unsigned char *)langCode, (DWORD)(strlen(langCode) + 1));
 			RegCloseKey(hKey);
 		}
 		if(maxLRU < nrLRU) {
@@ -876,6 +1191,12 @@ void WinMTRDialog::OnOptions()
 				RegSetValueEx(hKey,"NrLRU", 0, REG_DWORD, (const unsigned char *)&tmp_dword, sizeof(DWORD));
 				RegCloseKey(hKey);
 			}
+		}
+
+		if (newLanguage != language) {
+			language = newLanguage;
+			WinMTRLang::Instance().SetLanguage(language);
+			ApplyLanguage();
 		}
 
 		if (newDarkMode != darkMode) {
@@ -898,31 +1219,51 @@ void WinMTRDialog::BuildTextReport(CString &out) const
 	report.reserve(512 + (size_t)nh * 128);
 
 	report += "|------------------------------------------------------------------------------------------|\r\n";
-	report += "|                                      WinMTR statistics                                   |\r\n";
-	report += "|                       Host              -   %  | Sent | Recv | Best | Avrg | Wrst | Last |\r\n";
+	report += "|";
+	AppendCentered(report, MTR_TR(STR_REPORT_TITLE), 90);
+	report += "|\r\n";
+	report += "|";
+	AppendCentered(report, MTR_TR(STR_REPORT_COL_HOST), 40);
+	report += " -   %  | ";
+	AppendCentered(report, MTR_TR(STR_REPORT_COL_SENT), 4);
+	report += " | ";
+	AppendCentered(report, MTR_TR(STR_REPORT_COL_RECV), 4);
+	report += " | ";
+	AppendCentered(report, MTR_TR(STR_REPORT_COL_BEST), 4);
+	report += " | ";
+	AppendCentered(report, MTR_TR(STR_REPORT_COL_AVRG), 4);
+	report += " | ";
+	AppendCentered(report, MTR_TR(STR_REPORT_COL_WRST), 4);
+	report += " | ";
+	AppendCentered(report, MTR_TR(STR_REPORT_COL_LAST), 4);
+	report += " |\r\n";
 	report += "|------------------------------------------------|------|------|------|------|------|------|\r\n";
 
-	char buf[255], line[512];
+	char buf[255], line[256];
 	for (int i = 0; i < nh; i++) {
 		if (hosts[i].name[0] != '\0') {
 			strncpy(buf, hosts[i].name, sizeof(buf) - 1);
 			buf[sizeof(buf) - 1] = '\0';
 		} else {
 			WinMTRNet::FormatIPv4(hosts[i].addr, buf, sizeof(buf));
-			if (buf[0] == '\0') strcpy(buf, "No response from host");
+			if (buf[0] == '\0') {
+				strncpy(buf, MTR_TR(STR_HOST_NO_RESPONSE), sizeof(buf) - 1);
+				buf[sizeof(buf) - 1] = '\0';
+			}
 		}
 		int pct = WinMTRNet::CalcLossPercent(hosts[i].xmit, hosts[i].returned);
 		int avg = WinMTRNet::CalcAvgMs(hosts[i].total, hosts[i].returned);
-		_snprintf(line, sizeof(line), "|%40s - %4d | %4d | %4d | %4d | %4d | %4d | %4d |\r\n",
-			buf, pct, hosts[i].xmit, hosts[i].returned, hosts[i].best, avg, hosts[i].worst, hosts[i].last);
+		report += "|";
+		AppendRightAligned(report, buf, 40);
+		_snprintf(line, sizeof(line), " - %4d | %4d | %4d | %4d | %4d | %4d | %4d |\r\n",
+			pct, hosts[i].xmit, hosts[i].returned, hosts[i].best, avg, hosts[i].worst, hosts[i].last);
 		line[sizeof(line) - 1] = '\0';
 		report += line;
 	}
 
 	report += "|________________________________________________|______|______|______|______|______|______|\r\n";
-	CString cs_tmp((LPCSTR)IDS_STRING_SB_NAME);
 	report += "   ";
-	report += (LPCTSTR)cs_tmp;
+	report += MTR_TR(STR_STATUS_READY);
 
 	out = report.c_str();
 }
@@ -935,10 +1276,28 @@ void WinMTRDialog::BuildHtmlReport(CString &out) const
 	std::string report;
 	report.reserve(512 + (size_t)nh * 160);
 
-	report += "<html><head><title>WinMTR Statistics</title></head><body bgcolor=\"white\">\r\n";
-	report += "<center><h2>WinMTR statistics</h2></center>\r\n";
+	report += "<html><head><meta charset=\"utf-8\"><title>";
+	AppendHtmlEscaped(report, MTR_TR(STR_REPORT_HTML_TITLE));
+	report += "</title></head><body bgcolor=\"white\">\r\n";
+	report += "<center><h2>";
+	AppendHtmlEscaped(report, MTR_TR(STR_REPORT_TITLE));
+	report += "</h2></center>\r\n";
 	report += "<p align=\"center\"> <table border=\"1\" align=\"center\">\r\n";
-	report += "<tr><td>Host</td> <td>%</td> <td>Sent</td> <td>Recv</td> <td>Best</td> <td>Avrg</td> <td>Wrst</td> <td>Last</td></tr>\r\n";
+	report += "<tr><td>";
+	AppendHtmlEscaped(report, MTR_TR(STR_REPORT_HTML_COL_HOST));
+	report += "</td> <td>%</td> <td>";
+	AppendHtmlEscaped(report, MTR_TR(STR_REPORT_HTML_COL_SENT));
+	report += "</td> <td>";
+	AppendHtmlEscaped(report, MTR_TR(STR_REPORT_HTML_COL_RECV));
+	report += "</td> <td>";
+	AppendHtmlEscaped(report, MTR_TR(STR_REPORT_HTML_COL_BEST));
+	report += "</td> <td>";
+	AppendHtmlEscaped(report, MTR_TR(STR_REPORT_HTML_COL_AVRG));
+	report += "</td> <td>";
+	AppendHtmlEscaped(report, MTR_TR(STR_REPORT_HTML_COL_WRST));
+	report += "</td> <td>";
+	AppendHtmlEscaped(report, MTR_TR(STR_REPORT_HTML_COL_LAST));
+	report += "</td></tr>\r\n";
 
 	char buf[255], line[256];
 	for (int i = 0; i < nh; i++) {
@@ -947,7 +1306,10 @@ void WinMTRDialog::BuildHtmlReport(CString &out) const
 			buf[sizeof(buf) - 1] = '\0';
 		} else {
 			WinMTRNet::FormatIPv4(hosts[i].addr, buf, sizeof(buf));
-			if (buf[0] == '\0') strcpy(buf, "No response from host");
+			if (buf[0] == '\0') {
+				strncpy(buf, MTR_TR(STR_HOST_NO_RESPONSE), sizeof(buf) - 1);
+				buf[sizeof(buf) - 1] = '\0';
+			}
 		}
 		int pct = WinMTRNet::CalcLossPercent(hosts[i].xmit, hosts[i].returned);
 		int avg = WinMTRNet::CalcAvgMs(hosts[i].total, hosts[i].returned);
@@ -970,7 +1332,25 @@ void WinMTRDialog::CopyStringToClipboard(const CString &source)
 	}
 	EmptyClipboard();
 
-	HGLOBAL clipbuffer = GlobalAlloc(GMEM_DDESHARE, source.GetLength() + 1);
+	std::wstring wide = WinMTRLang::ActiveCPToWide((LPCTSTR)source);
+	if (!wide.empty()) {
+		SIZE_T wideBytes = (wide.size() + 1) * sizeof(wchar_t);
+		HGLOBAL hWide = GlobalAlloc(GMEM_MOVEABLE, wideBytes);
+		if (hWide) {
+			wchar_t *wbuf = (wchar_t*)GlobalLock(hWide);
+			if (wbuf) {
+				memcpy(wbuf, wide.c_str(), wideBytes);
+				GlobalUnlock(hWide);
+				if (!SetClipboardData(CF_UNICODETEXT, hWide)) {
+					GlobalFree(hWide);
+				}
+			} else {
+				GlobalFree(hWide);
+			}
+		}
+	}
+
+	HGLOBAL clipbuffer = GlobalAlloc(GMEM_MOVEABLE, source.GetLength() + 1);
 	if (clipbuffer) {
 		char *buffer = (char*)GlobalLock(clipbuffer);
 		if (buffer) {
@@ -1019,27 +1399,26 @@ void WinMTRDialog::OnCHTC()
 //*****************************************************************************
 void WinMTRDialog::OnEXPT() 
 {	
-	TCHAR BASED_CODE szFilter[] = _T("Text Files (*.txt)|*.txt|All Files (*.*)|*.*||");
-
 	CFileDialog dlg(FALSE,
                    _T("TXT"),
                    NULL,
                    OFN_HIDEREADONLY | OFN_EXPLORER | OFN_OVERWRITEPROMPT,
-                   szFilter,
+                   MTR_TR(STR_FILTER_TEXT),
                    this);
 	if(dlg.DoModal() == IDOK) {
 		CString report;
 		BuildTextReport(report);
+		std::string utf8Report = WinMTRLang::ActiveCPToUtf8((LPCTSTR)report);
 
-		FILE *fp = fopen(dlg.GetPathName(), "wt");
+		FILE *fp = fopen(dlg.GetPathName(), "wb");
 		if(fp != NULL) {
-			size_t written = fwrite((LPCTSTR)report, 1, report.GetLength(), fp);
+			size_t written = fwrite(utf8Report.data(), 1, utf8Report.size(), fp);
 			fclose(fp);
-			if (written != (size_t)report.GetLength()) {
-				AfxMessageBox(_T("Failed to write complete export file."), MB_ICONERROR);
+			if (written != utf8Report.size()) {
+				AfxMessageBox(MTR_TR(STR_ERR_WRITE_EXPORT), MB_ICONERROR);
 			}
 		} else {
-			AfxMessageBox(_T("Unable to open file for writing."), MB_ICONERROR);
+			AfxMessageBox(MTR_TR(STR_ERR_OPEN_EXPORT), MB_ICONERROR);
 		}
 	}
 }
@@ -1052,28 +1431,27 @@ void WinMTRDialog::OnEXPT()
 //*****************************************************************************
 void WinMTRDialog::OnEXPH() 
 {
-   TCHAR BASED_CODE szFilter[] = _T("HTML Files (*.htm, *.html)|*.htm;*.html|All Files (*.*)|*.*||");
-
    CFileDialog dlg(FALSE,
                    _T("HTML"),
                    NULL,
                    OFN_HIDEREADONLY | OFN_EXPLORER | OFN_OVERWRITEPROMPT,
-                   szFilter,
+                   MTR_TR(STR_FILTER_HTML),
                    this);
 
 	if(dlg.DoModal() == IDOK) {
 		CString report;
 		BuildHtmlReport(report);
+		std::string utf8Report = WinMTRLang::ActiveCPToUtf8((LPCTSTR)report);
 
-		FILE *fp = fopen(dlg.GetPathName(), "wt");
+		FILE *fp = fopen(dlg.GetPathName(), "wb");
 		if(fp != NULL) {
-			size_t written = fwrite((LPCTSTR)report, 1, report.GetLength(), fp);
+			size_t written = fwrite(utf8Report.data(), 1, utf8Report.size(), fp);
 			fclose(fp);
-			if (written != (size_t)report.GetLength()) {
-				AfxMessageBox(_T("Failed to write complete HTML export file."), MB_ICONERROR);
+			if (written != utf8Report.size()) {
+				AfxMessageBox(MTR_TR(STR_ERR_WRITE_HTML), MB_ICONERROR);
 			}
 		} else {
-			AfxMessageBox(_T("Unable to open HTML file for writing."), MB_ICONERROR);
+			AfxMessageBox(MTR_TR(STR_ERR_OPEN_HTML), MB_ICONERROR);
 		}
 	}
 }
@@ -1112,11 +1490,18 @@ int WinMTRDialog::DisplayRedraw()
 
 	char buf[255];
 	char nr_crt[16];
+	int maxHostTextWidth = 0;
+	int lastActiveHop = 0;
+	bool anyNameChanged = false;
 
 	for (int i = 0; i < nh; i++) {
 		const s_nethost &cur = hosts[i];
 		const int curPct = WinMTRNet::CalcLossPercent(cur.xmit, cur.returned);
 		const int curAvg = WinMTRNet::CalcAvgMs(cur.total, cur.returned);
+
+		if (cur.addr != 0 || cur.xmit > 0) {
+			lastActiveHop = i + 1;
+		}
 
 		bool isNewRow = (i >= currentCount);
 		const s_nethost &prev = m_cachedHosts[i];
@@ -1125,15 +1510,22 @@ int WinMTRDialog::DisplayRedraw()
 			|| (cur.addr != prev.addr) || (strcmp(cur.name, prev.name) != 0);
 
 		if (isNewRow) {
+			anyNameChanged = true;
 			if (cur.name[0] != '\0') {
 				strncpy(buf, cur.name, sizeof(buf) - 1);
 				buf[sizeof(buf) - 1] = '\0';
 			} else {
 				WinMTRNet::FormatIPv4(cur.addr, buf, sizeof(buf));
-				if (buf[0] == '\0') strcpy(buf, "No response from host");
+				if (buf[0] == '\0') {
+					strncpy(buf, MTR_TR(STR_HOST_NO_RESPONSE), sizeof(buf) - 1);
+					buf[sizeof(buf) - 1] = '\0';
+				}
 			}
 			m_listMTR.InsertItem(i, buf);
 			currentCount++;
+
+			int w = m_listMTR.GetStringWidth(buf);
+			if (w > maxHostTextWidth) maxHostTextWidth = w;
 
 			sprintf(nr_crt, "%d", i + 1);
 			m_listMTR.SetItemText(i, 1, nr_crt);
@@ -1160,14 +1552,20 @@ int WinMTRDialog::DisplayRedraw()
 			m_listMTR.SetItemText(i, 8, buf);
 		} else {
 			if (nameChanged) {
+				anyNameChanged = true;
 				if (cur.name[0] != '\0') {
 					strncpy(buf, cur.name, sizeof(buf) - 1);
 					buf[sizeof(buf) - 1] = '\0';
 				} else {
 					WinMTRNet::FormatIPv4(cur.addr, buf, sizeof(buf));
-					if (buf[0] == '\0') strcpy(buf, "No response from host");
+					if (buf[0] == '\0') {
+						strncpy(buf, MTR_TR(STR_HOST_NO_RESPONSE), sizeof(buf) - 1);
+						buf[sizeof(buf) - 1] = '\0';
+					}
 				}
 				m_listMTR.SetItemText(i, 0, buf);
+				int w = m_listMTR.GetStringWidth(buf);
+				if (w > maxHostTextWidth) maxHostTextWidth = w;
 			}
 
 			int prevPct = WinMTRNet::CalcLossPercent(prev.xmit, prev.returned);
@@ -1214,6 +1612,11 @@ int WinMTRDialog::DisplayRedraw()
 		m_listMTR.Invalidate(FALSE);
 	}
 
+	if (structuralChange || anyNameChanged) {
+		int displayHops = (nh < MAX_HOPS) ? nh : lastActiveHop;
+		AdjustWindowToFitHops(displayHops, maxHostTextWidth);
+	}
+
 	return 0;
 }
 
@@ -1226,12 +1629,12 @@ int WinMTRDialog::DisplayRedraw()
 int WinMTRDialog::InitMTRNet()
 {
 	if (!wmtrnet || !wmtrnet->initialized) {
-		AfxMessageBox(_T("ICMP network engine failed to initialize."), MB_ICONERROR);
+		AfxMessageBox(MTR_TR(STR_ERR_ICMP_ENGINE), MB_ICONERROR);
 		return 0;
 	}
 
 	char strtmp[255];
-	char buf[280];
+	char buf[320];
 	struct hostent *host;
 	m_comboHost.GetWindowText(strtmp, 255);
 	hasResolvedTargetAddr = false;
@@ -1246,7 +1649,7 @@ int WinMTRDialog::InitMTRNet()
 	}
 
 	if (len == 0) {
-		AfxMessageBox("No host specified!");
+		AfxMessageBox(MTR_TR(STR_ERR_NO_HOST));
 		return 0;
 	}
    
@@ -1263,7 +1666,7 @@ int WinMTRDialog::InitMTRNet()
 	if (isIP) {
 		unsigned long addr = inet_addr(Hostname);
 		if (addr == 0) {
-			AfxMessageBox("Invalid target IP address (0.0.0.0).");
+			AfxMessageBox(MTR_TR(STR_ERR_INVALID_IP));
 			return 0;
 		}
 		if (addr != INADDR_NONE || strcmp(Hostname, "255.255.255.255") == 0) {
@@ -1273,12 +1676,13 @@ int WinMTRDialog::InitMTRNet()
 		}
 	}
 
-	sprintf(buf, "Resolving host %s...", Hostname);
+	_snprintf(buf, sizeof(buf), MTR_TR(STR_STATUS_RESOLVING_FMT), Hostname);
+	buf[sizeof(buf) - 1] = '\0';
 	statusBar.SetPaneText(0, buf);
 	host = gethostbyname(Hostname);
 	if(host == NULL || host->h_addrtype != AF_INET || host->h_length != 4 || host->h_addr_list == NULL || host->h_addr_list[0] == NULL) {
-		statusBar.SetPaneText(0, CString((LPCSTR)IDS_STRING_SB_NAME));
-		AfxMessageBox("Unable to resolve hostname.");
+		statusBar.SetPaneText(0, MTR_TR(STR_STATUS_READY));
+		AfxMessageBox(MTR_TR(STR_ERR_RESOLVE_HOST));
 		return 0;
 	}
 	resolvedTargetAddr = *(__int32 *)host->h_addr_list[0];
@@ -1361,20 +1765,47 @@ void WinMTRDialog::ClearHistory()
 
 	m_comboHost.Clear();
 	m_comboHost.ResetContent();
-	m_comboHost.AddString(CString((LPCSTR)IDS_STRING_CLEAR_HISTORY));
+	m_comboHost.AddString(MTR_TR(STR_MAIN_CLEAR_HISTORY));
+	m_comboHost.SetCurSel(-1);
+	m_comboHost.SetWindowText(_T(""));
+	m_comboHost.UpdateDroppedWidth();
+}
+
+bool WinMTRDialog::IsClearHistorySelected(bool requireText)
+{
+	int count = m_comboHost.GetCount();
+	int curSel = m_comboHost.GetCurSel();
+	if (count <= 0 || curSel == CB_ERR || curSel != count - 1) {
+		return false;
+	}
+	if (requireText) {
+		CString text;
+		m_comboHost.GetWindowText(text);
+		text.Trim();
+		if (text.Compare(MTR_TR(STR_MAIN_CLEAR_HISTORY)) != 0) {
+			return false;
+		}
+	}
+	return true;
 }
 
 void WinMTRDialog::OnCbnSelendokComboHost()
 {
+	// The user explicitly picked an entry (click / Enter). Defer the actual
+	// clearing until the combo box has finished closing its drop-down list.
+	if (IsClearHistorySelected(false)) {
+		PostMessage(WM_WINMTR_CLEAR_HISTORY, 0, 0);
+	}
 }
 
-
-void WinMTRDialog::OnCbnCloseupComboHost()
+LRESULT WinMTRDialog::OnClearHistoryRequest(WPARAM wParam, LPARAM lParam)
 {
-	int curSel = m_comboHost.GetCurSel();
-	if(curSel != CB_ERR && curSel == m_comboHost.GetCount() - 1) {
+	(void)wParam;
+	(void)lParam;
+	if (state == IDLE && !m_comboHost.GetDroppedState() && IsClearHistorySelected(false)) {
 		ClearHistory();
 	}
+	return 0;
 }
 
 void WinMTRDialog::Transit(STATES new_state)
@@ -1450,10 +1881,10 @@ void WinMTRDialog::Transit(STATES new_state)
 		case IDLE_TO_TRACING:
 		{
 			m_buttonStart.EnableWindow(FALSE);
-			m_buttonStart.SetWindowText("Stop");
+			m_buttonStart.SetWindowText(MTR_TR(STR_MAIN_STOP));
 			m_comboHost.EnableWindow(FALSE);
 			m_buttonOptions.EnableWindow(FALSE);
-			statusBar.SetPaneText(0, "Double click on host name for more information.");
+			statusBar.SetPaneText(0, MTR_TR(STR_STATUS_TRACING));
 			if (hTraceDoneEvent) {
 				ResetEvent(hTraceDoneEvent);
 			}
@@ -1472,8 +1903,8 @@ void WinMTRDialog::Transit(STATES new_state)
 		case STOPPING_TO_IDLE:
 			DisplayRedraw();
 			m_buttonStart.EnableWindow(TRUE);
-			statusBar.SetPaneText(0, CString((LPCSTR)IDS_STRING_SB_NAME) );
-			m_buttonStart.SetWindowText("Start");
+			statusBar.SetPaneText(0, MTR_TR(STR_STATUS_READY));
+			m_buttonStart.SetWindowText(MTR_TR(STR_MAIN_START));
 			m_comboHost.EnableWindow(TRUE);
 			m_buttonOptions.EnableWindow(TRUE);
 			m_comboHost.SetFocus();
@@ -1489,7 +1920,7 @@ void WinMTRDialog::Transit(STATES new_state)
 			m_comboHost.EnableWindow(FALSE);
 			m_buttonOptions.EnableWindow(FALSE);
 			wmtrnet->StopTrace();
-			statusBar.SetPaneText(0, "Waiting for last packets in order to stop trace ...");
+			statusBar.SetPaneText(0, MTR_TR(STR_STATUS_STOPPING));
 			DisplayRedraw();
 		break;
 		case IDLE_TO_EXIT:
@@ -1502,7 +1933,7 @@ void WinMTRDialog::Transit(STATES new_state)
 			m_comboHost.EnableWindow(FALSE);
 			m_buttonOptions.EnableWindow(FALSE);
 			wmtrnet->StopTrace();
-			statusBar.SetPaneText(0, "Waiting for last packets in order to stop trace ...");
+			statusBar.SetPaneText(0, MTR_TR(STR_STATUS_STOPPING));
 		break;
 		case STOPPING_TO_EXIT:
 			m_buttonStart.EnableWindow(FALSE);
