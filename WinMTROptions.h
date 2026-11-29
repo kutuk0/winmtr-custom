@@ -45,7 +45,7 @@ public:
 	WinMTRDarkEdit		m_editMaxLRU;
 	WinMTRDarkCheckBox	m_checkDNS;
 	WinMTRDarkCheckBox	m_checkDarkMode;
-	WinMTRDarkLinkCtrl	m_linkAppnor;
+	WinMTRDarkLinkCtrl	m_linkAuthor;
 
 protected:
 	virtual void DoDataExchange(CDataExchange* pDX);

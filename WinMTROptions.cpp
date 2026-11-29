@@ -60,7 +60,7 @@ void WinMTROptions::DoDataExchange(CDataExchange* pDX)
 	DDX_Control(pDX, IDC_EDIT_MAX_LRU, m_editMaxLRU);
 	DDX_Control(pDX, IDC_CHECK_DNS, m_checkDNS);
 	DDX_Control(pDX, IDC_CHECK_DARKMODE, m_checkDarkMode);
-	DDX_Control(pDX, IDC_MFCLINK1, m_linkAppnor);
+	DDX_Control(pDX, IDC_MFCLINK1, m_linkAuthor);
 }
 
 
@@ -87,6 +87,9 @@ BOOL WinMTROptions::OnInitDialog()
 	m_checkDNS.SetCheck(useDNS);
 	m_checkDarkMode.SetCheck(darkMode);
 
+	m_linkAuthor.SetURL(WINMTR_HOMEPAGE);
+	m_linkAuthor.SetWindowText(_T("kutuk0"));
+
 	WinMTRTheme &theme = WinMTRTheme::Instance();
 	theme.ApplyDialogTheme(this, m_themeControls, true);
 	m_editSize.SetDarkMode(theme.IsDarkMode());
@@ -94,7 +97,7 @@ BOOL WinMTROptions::OnInitDialog()
 	m_editMaxLRU.SetDarkMode(theme.IsDarkMode());
 	m_checkDNS.SetDarkMode(theme.IsDarkMode());
 	m_checkDarkMode.SetDarkMode(theme.IsDarkMode());
-	theme.StyleLinkControl(m_linkAppnor, theme.BgColor());
+	theme.StyleLinkControl(m_linkAuthor, theme.BgColor());
 	
 	m_editInterval.SetFocus();
 	return FALSE;

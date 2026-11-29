@@ -40,6 +40,8 @@ END_MESSAGE_MAP()
 BOOL WinMTRHelp::OnInitDialog()
 {
 	CDialog::OnInitDialog();
+	m_linkHelp.SetURL(WINMTR_HOMEPAGE);
+	m_linkHelp.SetWindowText(_T("kutuk0"));
 	WinMTRTheme::Instance().ApplyDialogTheme(this, m_themeControls, true);
 	WinMTRTheme::Instance().StyleLinkControl(m_linkHelp, WinMTRTheme::Instance().BgColor());
 	return TRUE;

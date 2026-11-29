@@ -161,9 +161,9 @@ BOOL WinMTRDialog::OnInitDialog()
 	CDialog::OnInitDialog();
 
 	#ifndef  _WIN64
-	char caption[] = {"WinMTR v0.92 32 bit by Appnor MSP - www.winmtr.net"};
+	char caption[] = {"WinMTR v1.0.0 (32-bit) by kutuk0"};
 	#else
-	char caption[] = {"WinMTR v0.92 64 bit by Appnor MSP - www.winmtr.net"};
+	char caption[] = {"WinMTR v1.0.0 (64-bit) by kutuk0"};
 	#endif
 
 	SetTimer(1, WINMTR_DIALOG_TIMER, NULL);
@@ -180,13 +180,13 @@ BOOL WinMTRDialog::OnInitDialog()
 	sbi[0] = IDS_STRING_SB_NAME;	
 	statusBar.SetIndicators( sbi,1);
 	statusBar.SetPaneInfo(0, statusBar.GetItemID(0),SBPS_STRETCH, NULL );
-	{ // Add appnor URL
-		if (!m_linkStatus.Create(_T("www.appnor.com"), WS_CHILD|WS_VISIBLE|WS_TABSTOP, CRect(0,0,0,0), &statusBar, 1234)) {
+	{ // Add developer GitHub URL
+		if (!m_linkStatus.Create(_T("kutuk0"), WS_CHILD|WS_VISIBLE|WS_TABSTOP, CRect(0,0,0,0), &statusBar, 1234)) {
 			TRACE(_T("Failed to create button control.\n"));
 			return FALSE;
 		}
 
-		m_linkStatus.SetURL("http://www.appnor.com/?utm_source=winmtr&utm_medium=desktop&utm_campaign=software");
+		m_linkStatus.SetURL(WINMTR_HOMEPAGE);
 			
 		if(!statusBar.AddPane(1234,1)) {
 			AfxMessageBox(_T("Pane index out of range\nor pane with same ID already exists in the status bar"), MB_ICONERROR);

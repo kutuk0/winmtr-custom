@@ -402,6 +402,8 @@ void WinMTRLicense::DoDataExchange(CDataExchange* pDX)
 BOOL WinMTRLicense::OnInitDialog() 
 {
 	CDialog::OnInitDialog();
+	m_linkLicense.SetURL(WINMTR_HOMEPAGE);
+	m_linkLicense.SetWindowText(_T("kutuk0"));
 	WinMTRTheme::Instance().ApplyDialogTheme(this, m_themeControls, true);
 	WinMTRTheme::Instance().StyleLinkControl(m_linkLicense, WinMTRTheme::Instance().BgColor());
 	return FALSE;

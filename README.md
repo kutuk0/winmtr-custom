@@ -1,19 +1,19 @@
-# WinMTR-Official
+# WinMTR Custom (v1.0.0)
 
-Thank you for downloading WinMTR v0.92!
+Thank you for downloading **WinMTR v1.0.0** — developed & modernized by **kutuk0**!
 
 ## About
 
-WinMTR is a free Microsoft Windows visual application that combines the functionality of the traceroute and ping in a single network diagnostic tool. WinMTR is Open Source Software, (barely) maintained by Dragos Manac.
+WinMTR is a free Microsoft Windows visual application that combines the functionality of traceroute and ping in a single network diagnostic tool, now featuring an async `IcmpSendEcho2` engine, DNS caching, improved packet-loss/RTT accuracy, and full Dark Mode.
 
-It was started in 2000 by Vasile Laurentiu Stanimir as a clone for the popular Matt's Traceroute (hence MTR) Linux/UNIX utility.
+Originally started in 2000 by Vasile Laurentiu Stanimir as a Windows clone of Matt's Traceroute (MTR), and customized/modernized by **kutuk0**.
 
 ## License & Redistribution
 
 WinMTR is offered as Open Source Software under GPL v2.
 
 - [Read more about the licensing conditions](http://www.gnu.org/licenses/gpl-2.0.html)
-- [Download the code](https://github.com/WinMTR/WinMTR-Official)
+- [Download the code](https://github.com/kutuk0/winmtr-custom)
 
 ## Installation
 
@@ -57,6 +57,7 @@ Please report it to us to make sure it's not a bug in the application.
 
 | Date | Version | Changes |
 |------|---------|---------|
+| 2026-11-29 | v1.0.0 | Modernized by kutuk0: Async `IcmpSendEcho2` engine, DNS caching, adaptive timeouts, 64-bit accurate loss/RTT stats, and full Dark Mode UI. |
 | 2025-11-26 | — | Homepage moved to WinMTR.net and development repository to GitHub. Still looking for developers. |
 | 2011-01-31 | v0.92 | Fixed reporting errors for very slow connections |
 | 2011-01-11 | v0.91 | Released under GPL v2 by popular request |
