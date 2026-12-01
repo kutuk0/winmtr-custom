@@ -33,9 +33,9 @@ END_MESSAGE_MAP()
 //*****************************************************************************
 WinMTRProperties::WinMTRProperties(CWnd* pParent) : CDialog(WinMTRProperties::IDD, pParent)
 {
-	host[0] = '\0';
-	ip[0] = '\0';
-	comment[0] = '\0';
+	host[0] = L'\0';
+	ip[0] = L'\0';
+	comment[0] = L'\0';
 	ping_last = ping_best = ping_avrg = ping_worst = 0.0f;
 	pck_sent = pck_recv = pck_loss = 0;
 }
@@ -77,7 +77,7 @@ void WinMTRProperties::DoDataExchange(CDataExchange* pDX)
 BOOL WinMTRProperties::OnInitDialog() 
 {
 	CDialog::OnInitDialog();
-	char buf[255];
+	wchar_t buf[64];
 
 	SetWindowText(MTR_TR(STR_PROP_CAPTION));
 	SetDlgItemText(IDC_STATIC_PROP_HOST_GRP, MTR_TR(STR_PROP_GROUP_HOST));
@@ -98,20 +98,20 @@ BOOL WinMTRProperties::OnInitDialog()
 	m_editHost.SetWindowText(host);
 	m_editComment.SetWindowText(comment);
 
-	sprintf(buf, "%d", pck_loss);
+	swprintf_s(buf, L"%d", pck_loss);
 	m_editLoss.SetWindowText(buf);
-	sprintf(buf, "%d", pck_sent);
+	swprintf_s(buf, L"%d", pck_sent);
 	m_editSent.SetWindowText(buf);
-	sprintf(buf, "%d", pck_recv);
+	swprintf_s(buf, L"%d", pck_recv);
 	m_editRecv.SetWindowText(buf);
 
-	sprintf(buf, "%.1f", ping_last);
+	swprintf_s(buf, L"%.1f", ping_last);
 	m_editLast.SetWindowText(buf);
-	sprintf(buf, "%.1f", ping_best);
+	swprintf_s(buf, L"%.1f", ping_best);
 	m_editBest.SetWindowText(buf);
-	sprintf(buf, "%.1f", ping_worst);
+	swprintf_s(buf, L"%.1f", ping_worst);
 	m_editWorst.SetWindowText(buf);
-	sprintf(buf, "%.1f", ping_avrg);
+	swprintf_s(buf, L"%.1f", ping_avrg);
 	m_editAvrg.SetWindowText(buf);
 
 	WinMTRTheme &theme = WinMTRTheme::Instance();
@@ -128,6 +128,9 @@ BOOL WinMTRProperties::OnInitDialog()
 	m_editWorst.SetDarkMode(dark);
 	m_editAvrg.SetDarkMode(dark);
 
+	if (CWnd *pOk = GetDlgItem(IDOK)) {
+		pOk->SetFocus();
+	}
 	return FALSE;
 }
 

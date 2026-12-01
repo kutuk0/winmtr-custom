@@ -100,15 +100,15 @@ BOOL WinMTROptions::OnInitDialog()
 {
 	CDialog::OnInitDialog();
 	
-	char strtmp[32];
+	wchar_t strtmp[32];
 	
-	sprintf(strtmp, "%.2f", interval);
+	swprintf_s(strtmp, L"%.2f", interval);
 	m_editInterval.SetWindowText(strtmp);
 	
-	sprintf(strtmp, "%d", pingsize);
+	swprintf_s(strtmp, L"%d", pingsize);
 	m_editSize.SetWindowText(strtmp);
 	
-	sprintf(strtmp, "%d", maxLRU);
+	swprintf_s(strtmp, L"%d", maxLRU);
 	m_editMaxLRU.SetWindowText(strtmp);
 
 	m_checkDNS.SetCheck(useDNS);
@@ -128,6 +128,7 @@ BOOL WinMTROptions::OnInitDialog()
 	m_linkAuthor.SetWindowText(_T("kutuk0"));
 
 	ApplyLanguage(language);
+	m_comboLanguage.UpdateDroppedWidth();
 
 	WinMTRTheme &theme = WinMTRTheme::Instance();
 	theme.ApplyDialogTheme(this, m_themeControls, true);
@@ -166,7 +167,7 @@ void WinMTROptions::OnLanguageChanged()
 //*****************************************************************************
 void WinMTROptions::OnOK() 
 {
-	char tmpstr[32];
+	wchar_t tmpstr[32];
 	
 	useDNS = m_checkDNS.GetCheck();
 	darkMode = m_checkDarkMode.GetCheck();
@@ -176,8 +177,13 @@ void WinMTROptions::OnOK()
 		language = (WinMTRLanguage)m_comboLanguage.GetItemData(sel);
 	}
 
-	m_editInterval.GetWindowText(tmpstr, sizeof(tmpstr));
-	interval = atof(tmpstr);
+	m_editInterval.GetWindowText(tmpstr, _countof(tmpstr));
+	for (wchar_t *p = tmpstr; *p; ++p) {
+		if (*p == L',') {
+			*p = L'.';
+		}
+	}
+	interval = _wtof(tmpstr);
 	if (interval <= 0.0) {
 		interval = DEFAULT_INTERVAL;
 	} else if (interval < 0.01) {
@@ -186,16 +192,16 @@ void WinMTROptions::OnOK()
 		interval = 3600.0;
 	}
 
-	m_editSize.GetWindowText(tmpstr, sizeof(tmpstr));
-	pingsize = atoi(tmpstr);
+	m_editSize.GetWindowText(tmpstr, _countof(tmpstr));
+	pingsize = _wtoi(tmpstr);
 	if (pingsize < 1) {
 		pingsize = DEFAULT_PING_SIZE;
 	} else if (pingsize > 8192) {
 		pingsize = 8192;
 	}
 	
-	m_editMaxLRU.GetWindowText(tmpstr, sizeof(tmpstr));
-	maxLRU = atoi(tmpstr);
+	m_editMaxLRU.GetWindowText(tmpstr, _countof(tmpstr));
+	maxLRU = _wtoi(tmpstr);
 	if (maxLRU < 0) {
 		maxLRU = 0;
 	} else if (maxLRU > 256) {

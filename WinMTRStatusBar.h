@@ -8,12 +8,21 @@ public:
 
 	WinMTRStatusBar();
 
+	enum StatusState
+	{
+		STATUS_IDLE = 0,
+		STATUS_TRACING = 1,
+		STATUS_STOPPING = 2
+	};
+
 // Attributes
 public:
 
 	// Operations
 public:
 	
+	void SetStatusState(StatusState st);
+
 	int GetPanesCount() const{
 		return m_nCount;
 	}
@@ -42,13 +51,13 @@ public:
 	
 	BOOL AddPaneControl(HWND hWnd, UINT nID, BOOL bAutoDestroy);
 	
-	void DisableControl( int nIndex, BOOL bDisable=TRUE)
+	void EnableControl( int nIndex, BOOL bEnable=TRUE)
 	{
 		UINT uItemID = GetItemID(nIndex);
-		for ( int i = 0; i < m_arrPaneControls.GetSize(); i++ ){
+		for ( int i = 0; i < (int)m_arrPaneControls.GetSize(); i++ ){
 			if( uItemID == m_arrPaneControls[i]->nID ){
 				if( m_arrPaneControls[i]->hWnd && ::IsWindow(m_arrPaneControls[i]->hWnd) ) {
-					::EnableWindow(m_arrPaneControls[i]->hWnd, bDisable); 
+					::EnableWindow(m_arrPaneControls[i]->hWnd, bEnable); 
 				}
 			}
 		}
@@ -57,15 +66,15 @@ public:
 	void SetPaneInfo(int nIndex, UINT nID, UINT nStyle, int cxWidth)
 	{
 		CStatusBar::SetPaneInfo(nIndex, nID, nStyle, cxWidth);
-		BOOL bDisabled = ((nStyle&SBPS_DISABLED) == 0);
-		DisableControl(nIndex, bDisabled);
+		BOOL bEnabled = ((nStyle&SBPS_DISABLED) == 0);
+		EnableControl(nIndex, bEnabled);
 	}
 
 	void SetPaneStyle(int nIndex, UINT nStyle)
 	{
 		CStatusBar::SetPaneStyle(nIndex, nStyle);
-		BOOL bDisabled = ((nStyle&SBPS_DISABLED) == 0);
-		DisableControl(nIndex, bDisabled);
+		BOOL bEnabled = ((nStyle&SBPS_DISABLED) == 0);
+		EnableControl(nIndex, bEnabled);
 	}
 	
 // Overrides
@@ -102,6 +111,7 @@ protected:
 	};
 	
 	CArray < _STATUSBAR_PANE_CTRL_*, _STATUSBAR_PANE_CTRL_* > m_arrPaneControls; 
+	StatusState m_statusState;
 	
 	_STATUSBAR_PANE_* GetPanePtr(int nIndex) const
 	{

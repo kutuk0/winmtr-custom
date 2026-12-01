@@ -168,26 +168,24 @@ public:
 
 	void SetLanguage(WinMTRLanguage lang);
 	WinMTRLanguage GetLanguage() const { return m_lang; }
-	const char* GetLanguageCode() const;
-	static const char* LanguageToCode(WinMTRLanguage lang);
-	static bool ParseLanguageCode(const char* code, WinMTRLanguage& outLang);
+	const wchar_t* GetLanguageCode() const;
+	static const wchar_t* LanguageToCode(WinMTRLanguage lang);
+	static bool ParseLanguageCode(const wchar_t* code, WinMTRLanguage& outLang);
 	static WinMTRLanguage DetectDefaultLanguage();
 	static WinMTRLanguage LoadLanguageFromRegistry(bool* pFoundInRegistry = NULL);
 	static void SaveLanguageToRegistry(WinMTRLanguage lang);
 
-	const char* Get(WinMTRStrId id) const;
-	const char* GetFor(WinMTRLanguage lang, WinMTRStrId id) const;
-	const char* GetColumnName(int col) const;
-	const char* GetIcmpErrorMessage(unsigned long status) const;
+	const wchar_t* Get(WinMTRStrId id) const;
+	const wchar_t* GetFor(WinMTRLanguage lang, WinMTRStrId id) const;
+	const wchar_t* GetColumnName(int col) const;
+	const wchar_t* GetIcmpErrorMessage(unsigned long status) const;
 
-	// Convert a UTF-16 string to the process active code page (UTF-8 on Win10 1903+/Win11).
-	static std::string WideToActiveCP(const wchar_t* wide);
-	// Convert a string in the active code page to UTF-16.
-	static std::wstring ActiveCPToWide(const char* text);
-	// Convert a string in the active code page to UTF-8.
-	static std::string ActiveCPToUtf8(const char* text);
+	// Convert UTF-16 <-> UTF-8 and ANSI
+	static std::string WideToUtf8(const wchar_t* wide);
+	static std::wstring Utf8ToWide(const char* text);
+	static std::string WideToAnsi(const wchar_t* wide);
 	// Return number of display characters (UTF-16 code units) for alignment calculations.
-	static int DisplayLength(const char* text);
+	static int DisplayLength(const wchar_t* text);
 
 private:
 	WinMTRLang();
@@ -196,13 +194,10 @@ private:
 	WinMTRLang(const WinMTRLang&);
 	WinMTRLang& operator=(const WinMTRLang&);
 
-	void BuildCache();
-
 	WinMTRLanguage m_lang;
-	std::string m_cache[2][STR_COUNT];
 };
 
-inline const char* MTR_TR(WinMTRStrId id)
+inline const wchar_t* MTR_TR(WinMTRStrId id)
 {
 	return WinMTRLang::Instance().Get(id);
 }

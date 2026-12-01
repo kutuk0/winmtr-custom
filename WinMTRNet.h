@@ -31,10 +31,11 @@ struct s_nethost {
   __int32 addr;		// IP as a decimal, big endian
   int xmit;			// number of PING packets sent
   int returned;		// number of ICMP echo replies received
-  unsigned __int64 total;	// total time (64-bit to prevent overflow on long traces)
-  int last;				// last time
-  int best;				// best time
-  int worst;			// worst time
+  double total;		// total time in ms (high precision)
+  double last;		// last time in ms
+  double best;		// best time in ms
+  double worst;		// worst time in ms
+  unsigned long lastError;	// last ICMP error status when addr == 0
   char name[255];
 };
 
@@ -57,17 +58,18 @@ public:
 
 	WinMTRNet(WinMTRDialog *wp);
 	~WinMTRNet();
+	void	PrepareTrace();
 	void	DoTrace(int address);
 	void	ResetHops();
 	void	StopTrace();
 
 	int		GetAddr(int at);
 	int		GetName(int at, char *n);
-	int		GetBest(int at);
-	int		GetWorst(int at);
-	int		GetAvg(int at);
+	double	GetBest(int at);
+	double	GetWorst(int at);
+	double	GetAvg(int at);
 	int		GetPercent(int at);
-	int		GetLast(int at);
+	double	GetLast(int at);
 	int		GetReturned(int at);
 	int		GetXmit(int at);
 	int		GetMax();
@@ -77,26 +79,27 @@ public:
 
 	void	SetAddr(int at, __int32 addr);
 	void	SetName(int at, const char *n);
-	void	SetBest(int at, int current);
-	void	SetWorst(int at, int current);
-	void	SetLast(int at, int last);
+	void	SetBest(int at, double current);
+	void	SetWorst(int at, double current);
+	void	SetLast(int at, double last);
 	void	AddReturned(int at);
 	void	AddXmit(int at);
 
-	void	RecordEchoReply(int at, int rtt, __int32 addr, bool isEchoReply = false);
-	void	RecordEchoError(int at, const char *errMsg);
+	void	RecordEchoReply(int at, double rtt, __int32 addr, bool isEchoReply = false);
+	void	RecordEchoError(int at, unsigned long status);
 	void	RecordTimeout(int at);
 	DWORD	GetHopTimeoutMs(int at, DWORD intervalMs);
 	void	NotifyUI(bool immediate = false);
 
-	static void FormatIPv4(__int32 netAddr, char *buf, size_t bufSize);
-	static int  CalcLossPercent(int xmit, int returned);
-	static int  CalcAvgMs(unsigned __int64 total, int returned);
+	static void   FormatIPv4(__int32 netAddr, char *buf, size_t bufSize);
+	static int    CalcLossPercent(int xmit, int returned);
+	static double CalcAvgMs(double total, int returned);
 
 	WinMTRDialog			*wmtrdlg;
 	__int32					last_remote_addr;
 	volatile bool			tracing;
 	bool					initialized;
+	bool					wsaInitialized;
 	HANDLE					hICMP;
 	HANDLE					hStopEvent;
 	LPFNICMPCREATEFILE		lpfnIcmpCreateFile;

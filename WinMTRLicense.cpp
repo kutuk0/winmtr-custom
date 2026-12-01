@@ -413,6 +413,9 @@ BOOL WinMTRLicense::OnInitDialog()
 	m_linkLicense.SetWindowText(_T("kutuk0"));
 	WinMTRTheme::Instance().ApplyDialogTheme(this, m_themeControls, true);
 	WinMTRTheme::Instance().StyleLinkControl(m_linkLicense, WinMTRTheme::Instance().BgColor());
+	if (CWnd *pOk = GetDlgItem(IDOK)) {
+		pOk->SetFocus();
+	}
 	return FALSE;
 }
 

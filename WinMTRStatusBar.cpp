@@ -9,12 +9,13 @@ static char THIS_FILE[] = __FILE__;
 #endif
 
 WinMTRStatusBar::WinMTRStatusBar()
+	: m_statusState(STATUS_IDLE)
 {
 }
 
 WinMTRStatusBar::~WinMTRStatusBar()
 {
-	for ( int i = 0; i < m_arrPaneControls.GetSize(); i++ ){
+	for ( int i = 0; i < (int)m_arrPaneControls.GetSize(); i++ ){
 		if( m_arrPaneControls[i]->hWnd && ::IsWindow(m_arrPaneControls[i]->hWnd) ) {
 			::ShowWindow(m_arrPaneControls[i]->hWnd, SW_HIDE); 
 			if( m_arrPaneControls[i]->bAutoDestroy ) {
@@ -24,6 +25,15 @@ WinMTRStatusBar::~WinMTRStatusBar()
 		_STATUSBAR_PANE_CTRL_ *pPaneCtrl = m_arrPaneControls[i];
 		if( pPaneCtrl )
 			delete pPaneCtrl;
+	}
+}
+
+void WinMTRStatusBar::SetStatusState(StatusState st)
+{
+	if (m_statusState == st) return;
+	m_statusState = st;
+	if (::IsWindow(m_hWnd)) {
+		Invalidate(FALSE);
 	}
 }
 
@@ -50,29 +60,27 @@ int WinMTRStatusBar::OnCreate(LPCREATESTRUCT lpCreateStruct)
 
 BOOL WinMTRStatusBar::OnEraseBkgnd(CDC* pDC)
 {
-	if (WinMTRTheme::Instance().IsDarkMode()) {
+	if (pDC) {
 		CRect rc;
 		GetClientRect(&rc);
 		pDC->FillSolidRect(&rc, WinMTRTheme::Instance().StatusBgColor());
-		return TRUE;
 	}
-	return CStatusBar::OnEraseBkgnd(pDC);
+	return TRUE;
 }
 
 void WinMTRStatusBar::OnPaint()
 {
-	if (!WinMTRTheme::Instance().IsDarkMode()) {
-		CStatusBar::OnPaint();
-		return;
-	}
-
 	CPaintDC dc(this);
 	CRect rcClient;
 	GetClientRect(&rcClient);
+	if (rcClient.Width() <= 0 || rcClient.Height() <= 0) {
+		return;
+	}
 
-	const COLORREF bgClr = WinMTRTheme::Instance().StatusBgColor();
-	const COLORREF borderClr = WinMTRTheme::Instance().BorderColor();
-	const COLORREF textClr = WinMTRTheme::Instance().TextColor();
+	const WinMTRTheme &theme = WinMTRTheme::Instance();
+	const COLORREF bgClr = theme.StatusBgColor();
+	const COLORREF borderClr = theme.SubtleBorderColor();
+	const COLORREF textClr = theme.TextColor();
 
 	dc.FillSolidRect(&rcClient, bgClr);
 	dc.FillSolidRect(rcClient.left, rcClient.top, rcClient.Width(), 1, borderClr);
@@ -82,28 +90,70 @@ void WinMTRStatusBar::OnPaint()
 	dc.SetBkMode(TRANSPARENT);
 	dc.SetTextColor(textClr);
 
+	int padH = WinMTRTheme::ScaleDpi(m_hWnd, 8);
+	int dotSize = WinMTRTheme::ScaleDpi(m_hWnd, 8);
+	int sepInset = WinMTRTheme::ScaleDpi(m_hWnd, 4);
+
 	for (int i = 0; i < m_nCount; i++) {
 		CRect rcPane;
 		GetItemRect(i, &rcPane);
 
 		UINT paneID = GetItemID(i);
 		bool hasChildCtrl = false;
-		for (int c = 0; c < m_arrPaneControls.GetSize(); c++) {
+		for (int c = 0; c < (int)m_arrPaneControls.GetSize(); c++) {
 			if (m_arrPaneControls[c]->nID == paneID) {
 				hasChildCtrl = true;
 				break;
 			}
 		}
 
-		if (i > 0 && rcPane.left > 0) {
-			dc.FillSolidRect(rcPane.left - 1, rcPane.top + 3, 1, rcPane.Height() - 6, borderClr);
+		if (i > 0 && rcPane.left > 0 && rcPane.Height() > sepInset * 2) {
+			dc.FillSolidRect(rcPane.left - 1, rcPane.top + sepInset, 1, rcPane.Height() - sepInset * 2, borderClr);
 		}
 
 		if (!hasChildCtrl) {
-			CString text = GetPaneText(i);
 			CRect rcText(rcPane);
-			rcText.DeflateRect(6, 2);
+			rcText.DeflateRect(padH, 2);
+
+			if (i == 0 && rcText.Width() > dotSize + padH) {
+				COLORREF dotClr = theme.SuccessTextColor();
+				if (m_statusState == STATUS_TRACING) {
+					dotClr = theme.AccentColor();
+				} else if (m_statusState == STATUS_STOPPING) {
+					dotClr = theme.WarnTextColor();
+				}
+
+				int dotTop = rcText.top + (rcText.Height() - dotSize) / 2;
+				CPen dotPen(PS_SOLID, 1, dotClr);
+				CBrush dotBrush(dotClr);
+				CPen *pOldPen = dc.SelectObject(&dotPen);
+				CBrush *pOldBrush = dc.SelectObject(&dotBrush);
+				dc.Ellipse(rcText.left, dotTop, rcText.left + dotSize, dotTop + dotSize);
+				dc.SelectObject(pOldBrush);
+				dc.SelectObject(pOldPen);
+
+				rcText.left += dotSize + padH;
+			}
+
+			CString text = GetPaneText(i);
 			dc.DrawText(text, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+		}
+	}
+
+	HWND hParent = ::GetParent(m_hWnd);
+	if ((GetStyle() & SBARS_SIZEGRIP) == SBARS_SIZEGRIP && (!hParent || !::IsZoomed(hParent))) {
+		int step = WinMTRTheme::ScaleDpi(m_hWnd, 4);
+		int dot = WinMTRTheme::ScaleDpi(m_hWnd, 2);
+		if (dot < 2) dot = 2;
+		COLORREF gripClr = theme.MutedTextColor();
+		int bx = rcClient.right - WinMTRTheme::ScaleDpi(m_hWnd, 5);
+		int by = rcClient.bottom - WinMTRTheme::ScaleDpi(m_hWnd, 5);
+		for (int row = 0; row < 2; row++) {
+			for (int col = 0; col <= row; col++) {
+				int gx = bx - col * step;
+				int gy = by - (1 - row) * step;
+				dc.FillSolidRect(gx, gy, dot, dot, gripClr);
+			}
 		}
 	}
 
@@ -116,7 +166,7 @@ void WinMTRStatusBar::OnPaint()
 
 LRESULT WinMTRStatusBar::WindowProc(UINT message, WPARAM wParam, LPARAM lParam)
 {
-	if ((message == SB_SETTEXTA || message == SB_SETTEXTW) && WinMTRTheme::Instance().IsDarkMode()) {
+	if (message == SB_SETTEXTA || message == SB_SETTEXTW) {
 		CStatusBar::WindowProc(WM_SETREDRAW, FALSE, 0);
 		LRESULT lResult = CStatusBar::WindowProc(message, wParam, lParam);
 		CStatusBar::WindowProc(WM_SETREDRAW, TRUE, 0);
@@ -134,11 +184,19 @@ LRESULT WinMTRStatusBar::WindowProc(UINT message, WPARAM wParam, LPARAM lParam)
 
 void WinMTRStatusBar::RepositionControls()
 {
-	HDWP _hDWP = ::BeginDeferWindowPos( m_arrPaneControls.GetSize() );
+	int ctrlCount = (int)m_arrPaneControls.GetSize();
+	if (ctrlCount <= 0) {
+		return;
+	}
+
+	HDWP _hDWP = ::BeginDeferWindowPos( ctrlCount );
+	if (!_hDWP) {
+		return;
+	}
 	
 	CRect rcClient;
 	GetClientRect(&rcClient);
-	for (int i = 0; i < m_arrPaneControls.GetSize(); i++ )
+	for (int i = 0; i < ctrlCount; i++ )
 	{
 		int   iIndex  = CommandToIndex(m_arrPaneControls[i]->nID);
 		HWND hWnd    = m_arrPaneControls[i]->hWnd;
@@ -161,9 +219,9 @@ void WinMTRStatusBar::RepositionControls()
 			} // if( (dwPaneStyle & SBPS_STRETCH ) == 0 )
 			else
 			{
-				CRect rcClient;
-				GetClientRect( &rcClient );
-				rcPane.right = rcClient.right;
+				CRect rcLastClient;
+				GetClientRect( &rcLastClient );
+				rcPane.right = rcLastClient.right;
 				if( (GetStyle() & SBARS_SIZEGRIP) == SBARS_SIZEGRIP )
 				{
 					int cxSmIcon = ::GetSystemMetrics( SM_CXSMICON );
@@ -192,7 +250,9 @@ void WinMTRStatusBar::RepositionControls()
 		} // if (hWnd && ::IsWindow(hWnd)){ 
 	}
 	
-	VERIFY( ::EndDeferWindowPos( _hDWP ) );
+	if (_hDWP) {
+		::EndDeferWindowPos( _hDWP );
+	}
 };
 
 //////////////////////////////////////////////////////////////////////////
@@ -235,7 +295,7 @@ BOOL WinMTRStatusBar::AddPane(
 		arrPanesTmp.Add(pNewPane);
 	}
 	
-	int nPanesCount = arrPanesTmp.GetSize();
+	int nPanesCount = (int)arrPanesTmp.GetSize();
 	UINT* lpIDArray = new UINT[ nPanesCount ];
 	for (iIndex = 0; iIndex < nPanesCount; iIndex++) {
 		lpIDArray[iIndex] = arrPanesTmp[iIndex]->nID;
@@ -291,22 +351,23 @@ BOOL WinMTRStatusBar::RemovePane(
 		arrPanesTmp.Add(pNewPane);
 	}
 	
-	UINT* lpIDArray = new UINT[arrPanesTmp.GetSize()];
-	for (nIndex = 0; nIndex < arrPanesTmp.GetSize(); nIndex++) {
+	int nPanesCount = (int)arrPanesTmp.GetSize();
+	UINT* lpIDArray = new UINT[nPanesCount];
+	for (nIndex = 0; nIndex < nPanesCount; nIndex++) {
 		lpIDArray[nIndex] = arrPanesTmp[nIndex]->nID;
 	}
 	
 	// set the indicators
-	SetIndicators(lpIDArray, arrPanesTmp.GetSize());
+	SetIndicators(lpIDArray, nPanesCount);
 	// free memory
-	for (nIndex = 0; nIndex < arrPanesTmp.GetSize(); nIndex++){
+	for (nIndex = 0; nIndex < nPanesCount; nIndex++){
 		_STATUSBAR_PANE_* pPane = arrPanesTmp[nIndex];
 		PaneInfoSet(nIndex, pPane);
 		if(pPane) 
 			delete pPane;
 	}
 	
-	for ( int i = 0; i < m_arrPaneControls.GetSize(); i++ ){
+	for ( int i = 0; i < (int)m_arrPaneControls.GetSize(); i++ ){
 		if (m_arrPaneControls[i]->nID == nID){
 			if( m_arrPaneControls[i]->hWnd && ::IsWindow(m_arrPaneControls[i]->hWnd) ) {
 				::ShowWindow(m_arrPaneControls[i]->hWnd, SW_HIDE); 

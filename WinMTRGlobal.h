@@ -13,6 +13,10 @@
 #ifndef GLOBAL_H_
 #define GLOBAL_H_
 
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
+
 #ifndef  _WIN64
 #define  _USE_32BIT_TIME_T
 #endif
@@ -28,6 +32,8 @@
   #include <afxcmn.h>
 #endif 
 #include <afxsock.h>
+#include <ws2tcpip.h>
+#pragma comment(lib, "ws2_32.lib")
 
 #include <process.h>
 #include <stdio.h>
@@ -46,10 +52,10 @@
 
 #include "resource.h"
 
-#define WINMTR_VERSION	"1.1.0"
-#define WINMTR_LICENSE	"GPL v2 - GNU General Public License"
-#define WINMTR_COPYRIGHT "WinMTR v1.1.0 - Developed by kutuk0"
-#define WINMTR_HOMEPAGE	"https://github.com/kutuk0/winmtr-custom"
+#define WINMTR_VERSION	_T("1.1.0")
+#define WINMTR_LICENSE	_T("GPL v2 - GNU General Public License")
+#define WINMTR_COPYRIGHT _T("WinMTR v1.1.0 - Developed by kutuk0")
+#define WINMTR_HOMEPAGE	_T("https://github.com/kutuk0/winmtr-custom")
 
 #define DEFAULT_PING_SIZE	64
 #define DEFAULT_INTERVAL	1.0
@@ -85,20 +91,20 @@
 
 #define MTR_NR_COLS 9
 
-const char MTR_COLS[ MTR_NR_COLS ][10] = {
-		"Hostname",
-		"Nr",
-		"Loss %",
-		"Sent",
-		"Recv",
-		"Best",
-		"Avrg",
-		"Worst",
-		"Last"
+const TCHAR MTR_COLS[ MTR_NR_COLS ][10] = {
+		_T("Hostname"),
+		_T("Nr"),
+		_T("Loss %"),
+		_T("Sent"),
+		_T("Recv"),
+		_T("Best"),
+		_T("Avrg"),
+		_T("Worst"),
+		_T("Last")
 };
 
 const int MTR_COL_LENGTH[ MTR_NR_COLS ] = {
-		280, 36, 62, 54, 56, 56, 54, 62, 54
+		280, 40, 66, 56, 56, 62, 62, 66, 62
 };
 
 int gettimeofday(struct timeval* tv, struct timezone *tz);

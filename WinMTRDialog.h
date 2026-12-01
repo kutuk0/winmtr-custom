@@ -53,6 +53,7 @@ public:
 		IDLE_TO_TRACING,
 		IDLE_TO_EXIT,
 		TRACING_TO_TRACING,
+		TRACING_TO_IDLE,
 		TRACING_TO_STOPPING,
 		TRACING_TO_EXIT,
 		STOPPING_TO_IDLE,
@@ -63,14 +64,18 @@ public:
 	WinMTRDarkButton	m_buttonOptions;
 	WinMTRDarkButton	m_buttonExit;
 	WinMTRDarkButton	m_buttonStart;
+	WinMTRDarkButton	m_buttonCopyText;
+	WinMTRDarkButton	m_buttonCopyHtml;
+	WinMTRDarkButton	m_buttonExpT;
+	WinMTRDarkButton	m_buttonExpH;
 	WinMTRDarkComboBox	m_comboHost;
 	WinMTRDarkListCtrl	m_listMTR;
 
+	WinMTRDarkGroupBox	m_staticHost;
 	WinMTRDarkGroupBox	m_staticS;
 	WinMTRDarkGroupBox	m_staticJ;
+	CStatic				m_staticHostLabel;
 
-	WinMTRDarkButton	m_buttonExpT;
-	WinMTRDarkButton	m_buttonExpH;
 	WinMTRDarkHeaderCtrl m_listHeader;
 	WinMTRDarkLinkCtrl	m_linkStatus;
 	
@@ -101,8 +106,9 @@ public:
 	WinMTRNet*			wmtrnet;
 	__int32				resolvedTargetAddr;
 	bool				hasResolvedTargetAddr;
+	char				m_pendingHost[256];
 
-	void SetHostName(const char *host);
+	void SetHostName(const wchar_t *host);
 	void SetInterval(float i);
 	void SetPingSize(int ps);
 	void SetMaxLRU(int mlru);
@@ -110,13 +116,17 @@ public:
 	void SetDarkMode(BOOL dm);
 	void SetLanguage(WinMTRLanguage lang);
 
+	void AddHostToLRU(const CString &sHost);
+
 protected:
 	virtual void DoDataExchange(CDataExchange* pDX);
+	virtual BOOL PreTranslateMessage(MSG* pMsg);
 
 	int m_autostart;
-	char msz_defaulthostname[1000];
+	wchar_t msz_defaulthostname[1000];
 	
 	HICON m_hIcon;
+	CImageList m_listRowHeightImg;
 
 	s_nethost m_cachedHosts[MAX_HOPS];
 	int m_cachedCount;
@@ -125,11 +135,15 @@ protected:
 	bool m_autoResizing;
 	int m_lastAutoHopCount;
 	int m_lastAutoHostColWidth;
+	unsigned int m_timerTickCount;
 
 	WinMTRThemeControls m_themeControls;
 
+	void LayoutControls(int cx, int cy);
 	void UpdateListColumnsWidth();
 	void AdjustWindowToFitHops(int displayHopCount, int maxHostTextWidth);
+	void PruneComboToMaxLRU();
+	void ShowHopProperties(int nItem);
 
 	virtual BOOL OnInitDialog();
 	afx_msg void OnPaint();
@@ -147,6 +161,7 @@ protected:
 	afx_msg void OnEXPH();
 
 	afx_msg void OnDblclkList(NMHDR* pNMHDR, LRESULT* pResult);
+	afx_msg void OnLvnKeydownList(NMHDR* pNMHDR, LRESULT* pResult);
 	afx_msg void OnNMCustomdrawListMtr(NMHDR* pNMHDR, LRESULT* pResult);
 	afx_msg HBRUSH OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor);
 	afx_msg LRESULT OnWinMtrUpdate(WPARAM wParam, LPARAM lParam);

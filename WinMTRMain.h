@@ -33,10 +33,7 @@ public:
 	DECLARE_MESSAGE_MAP()
 
 private:
-	bool	ParseCommandLineParams(LPTSTR cmd, WinMTRDialog *wmtrdlg);
-	int		GetParamValue(LPTSTR cmd, const char * param, char sparam, char *value);
-	int		GetHostNameParamValue(LPTSTR cmd, std::string& value);
-
+	bool	ParseCommandLineParams(const wchar_t *cmd, WinMTRDialog *wmtrdlg);
 };
 
 #endif // ifndef WINMTRMAIN_H_

@@ -21,6 +21,7 @@ public:
 	virtual ~WinMTRDarkButton();
 
 	void SetDarkMode(bool dark);
+	void SetDangerStyle(bool danger);
 
 protected:
 	virtual void PreSubclassWindow();
@@ -36,10 +37,13 @@ protected:
 	DECLARE_MESSAGE_MAP()
 
 private:
+	void CaptureOriginalStyle();
+
 	bool m_darkMode;
 	bool m_hovered;
 	bool m_tracking;
 	bool m_isDefault;
+	bool m_danger;
 	bool m_styleCaptured;
 	DWORD m_originalType;
 };
@@ -64,6 +68,7 @@ protected:
 	afx_msg void OnKillFocus(CWnd* pNewWnd);
 	afx_msg void OnEnable(BOOL bEnable);
 	afx_msg LRESULT OnBmSetCheck(WPARAM wParam, LPARAM lParam);
+	afx_msg LRESULT OnBmSetState(WPARAM wParam, LPARAM lParam);
 
 	DECLARE_MESSAGE_MAP()
 
@@ -155,9 +160,13 @@ public:
 
 protected:
 	virtual void PreSubclassWindow();
+	virtual void DrawItem(LPDRAWITEMSTRUCT lpDrawItemStruct);
+	virtual void MeasureItem(LPMEASUREITEMSTRUCT lpMeasureItemStruct);
 
 	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
 	afx_msg void OnPaint();
+	afx_msg void OnMouseMove(UINT nFlags, CPoint point);
+	afx_msg void OnMouseLeave();
 	afx_msg void OnSetFocus(CWnd* pOldWnd);
 	afx_msg void OnKillFocus(CWnd* pNewWnd);
 	afx_msg void OnEnable(BOOL bEnable);
@@ -169,6 +178,8 @@ private:
 	void AttachListBox();
 
 	bool m_darkMode;
+	bool m_hovered;
+	bool m_tracking;
 	WinMTRComboListBox m_listBox;
 };
 
@@ -229,15 +240,22 @@ public:
 	virtual ~WinMTRDarkListCtrl();
 
 	void SetDarkMode(bool dark);
+	int  GetHotItemIndex() const { return m_hotItem; }
 
 protected:
 	afx_msg void OnNcPaint();
 	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
+	afx_msg void OnMouseMove(UINT nFlags, CPoint point);
+	afx_msg void OnMouseLeave();
+	afx_msg void OnSetFocus(CWnd* pOldWnd);
+	afx_msg void OnKillFocus(CWnd* pNewWnd);
 
 	DECLARE_MESSAGE_MAP()
 
 private:
 	bool m_darkMode;
+	int  m_hotItem;
+	bool m_tracking;
 };
 
 //*****************************************************************************
@@ -260,25 +278,43 @@ class WinMTRTheme
 {
 public:
 	static WinMTRTheme& Instance();
+	static int ScaleDpi(HWND hWnd, int px);
 
 	void SetDarkMode(bool dark);
 	bool IsDarkMode() const { return m_darkMode; }
 
 	// Colors
-	COLORREF BgColor() const        { return m_darkMode ? RGB(30, 30, 32)   : GetSysColor(COLOR_3DFACE); }
-	COLORREF SurfaceColor() const   { return m_darkMode ? RGB(42, 42, 45)   : GetSysColor(COLOR_WINDOW); }
-	COLORREF DisabledBgColor() const{ return m_darkMode ? RGB(36, 36, 39)   : GetSysColor(COLOR_3DFACE); }
-	COLORREF ListBgColor() const    { return m_darkMode ? RGB(26, 26, 28)   : GetSysColor(COLOR_WINDOW); }
-	COLORREF ListAltBgColor() const { return m_darkMode ? RGB(33, 33, 36)   : RGB(247, 249, 252); }
-	COLORREF ListSelBgColor() const { return m_darkMode ? RGB(38, 79, 120)  : GetSysColor(COLOR_HIGHLIGHT); }
-	COLORREF HeaderBgColor() const  { return m_darkMode ? RGB(40, 40, 44)   : GetSysColor(COLOR_3DFACE); }
-	COLORREF StatusBgColor() const  { return m_darkMode ? RGB(37, 37, 40)   : GetSysColor(COLOR_3DFACE); }
-	COLORREF BorderColor() const    { return m_darkMode ? RGB(68, 68, 72)   : GetSysColor(COLOR_3DSHADOW); }
-	COLORREF AccentColor() const    { return RGB(0, 120, 212); }
-	COLORREF TextColor() const      { return m_darkMode ? RGB(238, 238, 240): GetSysColor(COLOR_WINDOWTEXT); }
-	COLORREF MutedTextColor() const { return m_darkMode ? RGB(150, 150, 155): GetSysColor(COLOR_GRAYTEXT); }
-	COLORREF LinkColor() const      { return m_darkMode ? RGB(96, 180, 255) : RGB(0, 102, 204); }
-	COLORREF LinkHotColor() const   { return m_darkMode ? RGB(145, 205, 255): RGB(0, 136, 255); }
+	COLORREF BgColor() const           { return m_darkMode ? RGB(24, 24, 27)    : RGB(243, 244, 246); }
+	COLORREF CardBgColor() const       { return m_darkMode ? RGB(32, 32, 36)    : RGB(255, 255, 255); }
+	COLORREF SurfaceColor() const      { return m_darkMode ? RGB(39, 39, 44)    : RGB(255, 255, 255); }
+	COLORREF SurfaceHoverColor() const      { return m_darkMode ? RGB(56, 58, 66)    : RGB(240, 243, 248); }
+	COLORREF SurfacePressColor() const      { return m_darkMode ? RGB(44, 46, 52)    : RGB(228, 233, 240); }
+	COLORREF DisabledBgColor() const        { return m_darkMode ? RGB(30, 30, 34)    : RGB(238, 239, 242); }
+	COLORREF ListBgColor() const            { return m_darkMode ? RGB(28, 28, 32)    : RGB(255, 255, 255); }
+	COLORREF ListAltBgColor() const         { return m_darkMode ? RGB(33, 33, 38)    : RGB(248, 250, 252); }
+	COLORREF ListHoverBgColor() const       { return m_darkMode ? RGB(48, 50, 58)    : RGB(238, 242, 248); }
+	COLORREF ListSelBgColor() const         { return m_darkMode ? RGB(54, 68, 88)    : RGB(219, 234, 254); }
+	COLORREF ListSelInactiveBgColor() const { return m_darkMode ? RGB(46, 48, 56)    : RGB(229, 234, 242); }
+	COLORREF ListSelTextColor() const       { return m_darkMode ? RGB(255, 255, 255) : RGB(15, 23, 42); }
+	COLORREF ComboHoverBgColor() const      { return m_darkMode ? RGB(56, 58, 66)    : RGB(219, 234, 254); }
+	COLORREF ComboHoverTextColor() const    { return m_darkMode ? RGB(255, 255, 255) : RGB(15, 23, 42); }
+	COLORREF HeaderBgColor() const     { return m_darkMode ? RGB(36, 36, 41)    : RGB(248, 249, 251); }
+	COLORREF StatusBgColor() const     { return m_darkMode ? RGB(28, 28, 32)    : RGB(248, 249, 251); }
+	COLORREF BorderColor() const       { return m_darkMode ? RGB(64, 64, 74)    : RGB(203, 209, 218); }
+	COLORREF SubtleBorderColor() const { return m_darkMode ? RGB(46, 46, 54)    : RGB(224, 228, 235); }
+	COLORREF AccentColor() const       { return m_darkMode ? RGB(0, 120, 212)   : RGB(0, 103, 192); }
+	COLORREF AccentHoverColor() const  { return m_darkMode ? RGB(24, 140, 232)  : RGB(16, 118, 208); }
+	COLORREF AccentPressColor() const  { return m_darkMode ? RGB(0, 96, 174)    : RGB(0, 86, 163); }
+	COLORREF DangerColor() const       { return RGB(196, 43, 28); }
+	COLORREF DangerHoverColor() const  { return RGB(216, 59, 43); }
+	COLORREF DangerPressColor() const  { return RGB(166, 34, 21); }
+	COLORREF SuccessTextColor() const  { return m_darkMode ? RGB(74, 222, 128)  : RGB(22, 128, 61); }
+	COLORREF WarnTextColor() const     { return m_darkMode ? RGB(251, 191, 36)  : RGB(180, 100, 0); }
+	COLORREF ErrorTextColor() const    { return m_darkMode ? RGB(248, 113, 113) : RGB(185, 28, 28); }
+	COLORREF TextColor() const         { return m_darkMode ? RGB(242, 242, 245) : RGB(24, 24, 27); }
+	COLORREF MutedTextColor() const    { return m_darkMode ? RGB(148, 148, 158) : RGB(107, 114, 128); }
+	COLORREF LinkColor() const         { return m_darkMode ? RGB(96, 185, 255)  : RGB(0, 103, 192); }
+	COLORREF LinkHotColor() const      { return m_darkMode ? RGB(145, 210, 255) : RGB(0, 128, 230); }
 
 	HBRUSH BgBrush() const          { return (HBRUSH)m_brBg.GetSafeHandle(); }
 	HBRUSH SurfaceBrush() const     { return (HBRUSH)m_brSurface.GetSafeHandle(); }
@@ -307,6 +343,7 @@ private:
 	typedef int     (WINAPI *LPFNSETPREFERREDAPPMODE)(int);
 	typedef bool    (WINAPI *LPFNALLOWDARKMODEFORWINDOW)(HWND, bool);
 	typedef void    (WINAPI *LPFNFLUSHMENUTHEMES)(void);
+	typedef UINT    (WINAPI *LPFNGETDPIFORWINDOW)(HWND);
 
 	bool m_darkMode;
 	bool m_win10DarkSupported;
@@ -322,6 +359,7 @@ private:
 	LPFNSETPREFERREDAPPMODE    m_fnSetPreferredAppMode;
 	LPFNALLOWDARKMODEFORWINDOW m_fnAllowDarkModeForWindow;
 	LPFNFLUSHMENUTHEMES        m_fnFlushMenuThemes;
+	LPFNGETDPIFORWINDOW        m_fnGetDpiForWindow;
 };
 
 #endif // WINMTRTHEME_H_

@@ -11,13 +11,14 @@
 #include <map>
 #include <string>
 #include <vector>
+#include <chrono>
 
 #ifdef _DEBUG
 #define TRACE_MSG(msg)										\
 	do {													\
 		std::ostringstream dbg_msg(std::ostringstream::out);\
 		dbg_msg << msg << std::endl;						\
-		OutputDebugString(dbg_msg.str().c_str());			\
+		OutputDebugStringA(dbg_msg.str().c_str());			\
 	} while (0)
 #else
 #define TRACE_MSG(msg) do {} while (0)
@@ -29,7 +30,6 @@
 #define NI_NAMEREQD 0x04
 #endif
 
-typedef int (WSAAPI *LPFNGETNAMEINFO)(const struct sockaddr*, int, char*, DWORD, char*, DWORD, int);
 typedef UINT (WINAPI *LPFNTIMEBEGINPERIOD)(UINT);
 typedef UINT (WINAPI *LPFNTIMEENDPERIOD)(UINT);
 
@@ -88,6 +88,7 @@ LONG g_dnsCacheInit = 0;
 std::map<__int32, DnsCacheEntry> g_dnsCache;
 const size_t DNS_CACHE_MAX_ENTRIES = 512;
 const DWORD DNS_NEGATIVE_CACHE_TTL_MS = 60000;
+const DWORD DNS_POSITIVE_CACHE_TTL_MS = 600000;
 
 void EnsureDnsCacheInit()
 {
@@ -109,12 +110,11 @@ bool LookupDnsCache(__int32 netAddr, std::string &outName)
 	if (it == g_dnsCache.end()) {
 		return false;
 	}
-	if (!it->second.positive) {
-		DWORD elapsed = GetTickCount() - it->second.timestamp;
-		if (elapsed >= DNS_NEGATIVE_CACHE_TTL_MS) {
-			g_dnsCache.erase(it);
-			return false;
-		}
+	DWORD elapsed = GetTickCount() - it->second.timestamp;
+	DWORD ttl = it->second.positive ? DNS_POSITIVE_CACHE_TTL_MS : DNS_NEGATIVE_CACHE_TTL_MS;
+	if (elapsed >= ttl) {
+		g_dnsCache.erase(it);
+		return false;
 	}
 	outName = it->second.name;
 	return true;
@@ -134,14 +134,24 @@ void StoreDnsCache(__int32 netAddr, const std::string &name, bool positive)
 	g_dnsCache[netAddr] = entry;
 }
 
-const char* GetIcmpErrorMessage(ULONG status)
+std::string GetIcmpErrorMessageUtf8(ULONG status)
 {
-	return WinMTRLang::Instance().GetIcmpErrorMessage(status);
+	return WinMTRLang::WideToUtf8(WinMTRLang::Instance().GetIcmpErrorMessage(status));
 }
 
 bool IsNonTimeoutIcmpStatusError(DWORD status)
 {
 	return (status > IP_STATUS_BASE && status <= IP_GENERAL_FAILURE && status != IP_REQ_TIMED_OUT);
+}
+
+typedef std::chrono::steady_clock SteadyClock;
+typedef SteadyClock::time_point TimePoint;
+
+double MeasureElapsedMs(const TimePoint &start, const TimePoint &end)
+{
+	auto us = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
+	if (us < 0) us = 0;
+	return (double)us / 1000.0;
 }
 
 struct IcmpSlot {
@@ -151,6 +161,7 @@ struct IcmpSlot {
 	DWORD repSize;
 	DWORD lastSendTick;
 	DWORD nextSendTick;
+	TimePoint sendTime;
 	bool inFlight;
 };
 
@@ -170,6 +181,7 @@ unsigned __stdcall SlotCleanupThread(void *p)
 			params->fnCloseHandle(slot->hIcmp);
 		}
 		if (slot->hEvent) {
+			WaitForSingleObject(slot->hEvent, 5000);
 			CloseHandle(slot->hEvent);
 		}
 		delete[] slot->repBuf;
@@ -188,12 +200,9 @@ struct DnsSharedState {
 	CRITICAL_SECTION cs;
 	volatile LONG refCount;
 	WinMTRNet *owner;
-	LPFNGETNAMEINFO fnGetNameInfo;
-	HMODULE hWS2;
-	bool ownsWS2;
 
-	DnsSharedState(WinMTRNet *net, LPFNGETNAMEINFO gni, HMODULE ws2, bool owns)
-		: refCount(1), owner(net), fnGetNameInfo(gni), hWS2(ws2), ownsWS2(owns)
+	explicit DnsSharedState(WinMTRNet *net)
+		: refCount(1), owner(net)
 	{
 		InitializeCriticalSectionAndSpinCount(&cs, 4000);
 	}
@@ -204,9 +213,6 @@ struct DnsSharedState {
 
 	void Release() {
 		if (InterlockedDecrement(&refCount) == 0) {
-			if (ownsWS2 && hWS2) {
-				FreeLibrary(hWS2);
-			}
 			DeleteCriticalSection(&cs);
 			delete this;
 		}
@@ -258,10 +264,10 @@ int WinMTRNet::CalcLossPercent(int xmit, int returned)
 	return pct;
 }
 
-int WinMTRNet::CalcAvgMs(unsigned __int64 total, int returned)
+double WinMTRNet::CalcAvgMs(double total, int returned)
 {
-	if (returned <= 0) return 0;
-	return (int)((total + (unsigned __int64)(returned / 2)) / (unsigned __int64)returned);
+	if (returned <= 0) return 0.0;
+	return total / (double)returned;
 }
 
 WinMTRNet::WinMTRNet(WinMTRDialog *wp)
@@ -269,6 +275,7 @@ WinMTRNet::WinMTRNet(WinMTRDialog *wp)
 	InitializeCriticalSectionAndSpinCount(&ghCs, 4000);
 	tracing = false;
 	initialized = false;
+	wsaInitialized = false;
 	wmtrdlg = wp;
 	last_remote_addr = 0;
 	hICMP = INVALID_HANDLE_VALUE;
@@ -286,9 +293,10 @@ WinMTRNet::WinMTRNet(WinMTRDialog *wp)
 	WSADATA wsaData;
 	if (WSAStartup(MAKEWORD(2, 2), &wsaData)) {
 		AfxMessageBox(MTR_TR(STR_ERR_WSA_STARTUP));
-		dnsState = new DnsSharedState(this, NULL, NULL, false);
+		dnsState = new DnsSharedState(this);
 		return;
 	}
+	wsaInitialized = true;
 
 	// Prefer IPHLPAPI.DLL (exports IcmpSendEcho2 & IcmpParseReplies on XP+), fallback to ICMP.DLL
 	hICMP_DLL = LoadLibrary(_T("IPHLPAPI.DLL"));
@@ -309,7 +317,7 @@ WinMTRNet::WinMTRNet(WinMTRDialog *wp)
 		hICMP_DLL = LoadLibrary(_T("ICMP.DLL"));
 		if (hICMP_DLL == NULL) {
 			AfxMessageBox(MTR_TR(STR_ERR_ICMP_DLL_MISSING));
-			dnsState = new DnsSharedState(this, NULL, NULL, false);
+			dnsState = new DnsSharedState(this);
 			return;
 		}
 		lstrcpyn(icmpDllName, _T("ICMP.DLL"), 32);
@@ -322,29 +330,18 @@ WinMTRNet::WinMTRNet(WinMTRDialog *wp)
 
 	if ((!lpfnIcmpCreateFile) || (!lpfnIcmpCloseHandle) || (!lpfnIcmpSendEcho)) {
 		AfxMessageBox(MTR_TR(STR_ERR_ICMP_DLL_WRONG));
-		dnsState = new DnsSharedState(this, NULL, NULL, false);
+		dnsState = new DnsSharedState(this);
 		return;
 	}
 
 	hICMP = (HANDLE)lpfnIcmpCreateFile();
 	if (hICMP == INVALID_HANDLE_VALUE) {
 		AfxMessageBox(MTR_TR(STR_ERR_ICMP_DLL_ERROR));
-		dnsState = new DnsSharedState(this, NULL, NULL, false);
+		dnsState = new DnsSharedState(this);
 		return;
 	}
 
-	LPFNGETNAMEINFO fnGni = NULL;
-	HMODULE hWS2 = GetModuleHandle(_T("ws2_32.dll"));
-	bool ownsWS2 = false;
-	if (!hWS2) {
-		hWS2 = LoadLibrary(_T("ws2_32.dll"));
-		ownsWS2 = (hWS2 != NULL);
-	}
-	if (hWS2) {
-		fnGni = (LPFNGETNAMEINFO)GetProcAddress(hWS2, "getnameinfo");
-	}
-
-	dnsState = new DnsSharedState(this, fnGni, hWS2, ownsWS2);
+	dnsState = new DnsSharedState(this);
 	ResetHops();
 	initialized = true;
 }
@@ -363,14 +360,13 @@ WinMTRNet::~WinMTRNet()
 		if (hICMP != INVALID_HANDLE_VALUE && lpfnIcmpCloseHandle) {
 			lpfnIcmpCloseHandle(hICMP);
 		}
-		if (hICMP_DLL) {
-			FreeLibrary(hICMP_DLL);
-		}
+	}
+	if (hICMP_DLL) {
+		FreeLibrary(hICMP_DLL);
+	}
+	if (wsaInitialized) {
 		WSACleanup();
-	} else {
-		if (hICMP_DLL) {
-			FreeLibrary(hICMP_DLL);
-		}
+		wsaInitialized = false;
 	}
 
 	if (hStopEvent) {
@@ -386,28 +382,33 @@ void WinMTRNet::ResetHops()
 		host[i].addr = 0;
 		host[i].xmit = 0;
 		host[i].returned = 0;
-		host[i].total = 0;
-		host[i].last = 0;
-		host[i].best = 0;
-		host[i].worst = 0;
+		host[i].total = 0.0;
+		host[i].last = 0.0;
+		host[i].best = 0.0;
+		host[i].worst = 0.0;
+		host[i].lastError = 0;
 		host[i].name[0] = '\0';
 		dnsQueried[i] = false;
 		reachedDest[i] = false;
 	}
 }
 
-void WinMTRNet::DoTrace(int address)
+void WinMTRNet::PrepareTrace()
 {
-	if (!initialized || address == 0) {
-		return;
-	}
-
 	InterlockedIncrement(&traceGeneration);
 	if (hStopEvent) {
 		ResetEvent(hStopEvent);
 	}
 	tracing = true;
 	ResetHops();
+}
+
+void WinMTRNet::DoTrace(int address)
+{
+	if (!initialized || address == 0 || !tracing) {
+		return;
+	}
+
 	last_remote_addr = address;
 
 	ScopedTimerResolution timerRes;
@@ -421,7 +422,11 @@ void WinMTRNet::DoTrace(int address)
 
 DWORD WinMTRNet::GetHopTimeoutMs(int at, DWORD intervalMs)
 {
-	int xmit = 0, returned = 0, worst = 0;
+	if (at < 0 || at >= MaxHost) {
+		return ECHO_REPLY_TIMEOUT;
+	}
+	int xmit = 0, returned = 0;
+	double worst = 0.0;
 	{
 		ScopedCS lock(&ghCs);
 		xmit = host[at].xmit;
@@ -441,7 +446,7 @@ DWORD WinMTRNet::GetHopTimeoutMs(int at, DWORD intervalMs)
 	}
 
 	// Live hop: adapt timeout to observed latency so single drops don't stall the hop for 5s
-	DWORD adaptive = (DWORD)worst * 4 + 1000;
+	DWORD adaptive = (DWORD)(worst * 4.0) + 1000;
 	DWORD floorMs = (intervalMs < 1000) ? 1500 : 2000;
 	if (adaptive < floorMs) adaptive = floorMs;
 	if (intervalMs <= ECHO_REPLY_TIMEOUT / 2 && adaptive < intervalMs * 2) {
@@ -536,6 +541,7 @@ void WinMTRNet::RunAsyncTraceLoop(int address)
 				slot->lastSendTick = sendTick;
 
 				DWORD hopTimeout = GetHopTimeoutMs(i, intervalMs);
+				slot->sendTime = SteadyClock::now();
 				DWORD ret = lpfnIcmpSendEcho2(
 					slot->hIcmp,
 					slot->hEvent,
@@ -552,11 +558,13 @@ void WinMTRNet::RunAsyncTraceLoop(int address)
 				if (ret == 0 && GetLastError() == ERROR_IO_PENDING) {
 					slot->inFlight = true;
 				} else if (ret != 0) {
+					TimePoint recvTime = SteadyClock::now();
+					double rttMs = MeasureElapsedMs(slot->sendTime, recvTime);
 					PICMPECHO reply = (PICMPECHO)slot->repBuf;
 					if (reply->Status == IP_SUCCESS || reply->Status == IP_TTL_EXPIRED_TRANSIT) {
-						RecordEchoReply(i, (int)reply->RoundTripTime, (__int32)reply->Address, reply->Status == IP_SUCCESS);
+						RecordEchoReply(i, rttMs, (__int32)reply->Address, reply->Status == IP_SUCCESS);
 					} else if (IsNonTimeoutIcmpStatusError(reply->Status)) {
-						RecordEchoError(i, GetIcmpErrorMessage(reply->Status));
+						RecordEchoError(i, reply->Status);
 					} else {
 						RecordTimeout(i);
 					}
@@ -569,7 +577,7 @@ void WinMTRNet::RunAsyncTraceLoop(int address)
 				} else {
 					DWORD err = GetLastError();
 					if (IsNonTimeoutIcmpStatusError(err)) {
-						RecordEchoError(i, GetIcmpErrorMessage(err));
+						RecordEchoError(i, err);
 					} else {
 						RecordTimeout(i);
 					}
@@ -631,6 +639,7 @@ void WinMTRNet::RunAsyncTraceLoop(int address)
 		}
 
 		if (w > WAIT_OBJECT_0 && w < WAIT_OBJECT_0 + waitCount) {
+			TimePoint recvTime = SteadyClock::now();
 			DWORD afterWait = GetTickCount();
 			double curInterval = wmtrdlg->interval;
 			DWORD curIntervalMs = (curInterval > 0.0) ? (DWORD)(curInterval * 1000.0) : 0;
@@ -648,19 +657,20 @@ void WinMTRNet::RunAsyncTraceLoop(int address)
 				DWORD replyCount = lpfnIcmpParseReplies(slot->repBuf, slot->repSize);
 				if (idx < GetMax()) {
 					if (replyCount != 0) {
+						double rttMs = MeasureElapsedMs(slot->sendTime, recvTime);
 						PICMPECHO reply = (PICMPECHO)slot->repBuf;
 						TRACE_MSG("TTL " << (idx + 1) << " reply TTL " << (int)reply->Options.Ttl << " Status " << reply->Status << " Reply count " << replyCount);
 						if (reply->Status == IP_SUCCESS || reply->Status == IP_TTL_EXPIRED_TRANSIT) {
-							RecordEchoReply(idx, (int)reply->RoundTripTime, (__int32)reply->Address, reply->Status == IP_SUCCESS);
+							RecordEchoReply(idx, rttMs, (__int32)reply->Address, reply->Status == IP_SUCCESS);
 						} else if (IsNonTimeoutIcmpStatusError(reply->Status)) {
-							RecordEchoError(idx, GetIcmpErrorMessage(reply->Status));
+							RecordEchoError(idx, reply->Status);
 						} else {
 							RecordTimeout(idx);
 						}
 					} else {
 						DWORD err = GetLastError();
 						if (IsNonTimeoutIcmpStatusError(err)) {
-							RecordEchoError(idx, GetIcmpErrorMessage(err));
+							RecordEchoError(idx, err);
 						} else {
 							RecordTimeout(idx);
 						}
@@ -722,7 +732,10 @@ void WinMTRNet::RunAsyncTraceLoop(int address)
 					if (slot->hIcmp && slot->hIcmp != INVALID_HANDLE_VALUE) {
 						params->fnCloseHandle(slot->hIcmp);
 					}
-					if (slot->hEvent) CloseHandle(slot->hEvent);
+					if (slot->hEvent) {
+						WaitForSingleObject(slot->hEvent, 5000);
+						CloseHandle(slot->hEvent);
+					}
 					delete[] slot->repBuf;
 					delete slot;
 				}
@@ -813,27 +826,30 @@ unsigned __stdcall TraceThread(void *p)
 		double cfgInt = wmtrnet->wmtrdlg->interval;
 		DWORD intMs = (cfgInt > 0.0) ? (DWORD)(cfgInt * 1000.0) : 0;
 		DWORD hopTimeout = wmtrnet->GetHopTimeoutMs(ttl - 1, intMs);
+		TimePoint sendTime = SteadyClock::now();
 		DWORD dwReplyCount = wmtrnet->lpfnIcmpSendEcho(
 			threadIcmp, address, achReqData, (WORD)nDataLen,
 			&stIPInfo, achRepData, sizeof(achRepData), hopTimeout);
+		TimePoint recvTime = SteadyClock::now();
 
 		if (!wmtrnet->tracing || ttl > wmtrnet->GetMax()) break;
 
 		PICMPECHO icmp_echo_reply = (PICMPECHO)achRepData;
 		if (dwReplyCount != 0) {
+			double rttMs = MeasureElapsedMs(sendTime, recvTime);
 			TRACE_MSG("TTL " << ttl << " reply TTL " << (int)icmp_echo_reply->Options.Ttl << " Status " << icmp_echo_reply->Status << " Reply count " << dwReplyCount);
 
 			if (icmp_echo_reply->Status == IP_SUCCESS || icmp_echo_reply->Status == IP_TTL_EXPIRED_TRANSIT) {
-				wmtrnet->RecordEchoReply(ttl - 1, (int)icmp_echo_reply->RoundTripTime, (__int32)icmp_echo_reply->Address, icmp_echo_reply->Status == IP_SUCCESS);
+				wmtrnet->RecordEchoReply(ttl - 1, rttMs, (__int32)icmp_echo_reply->Address, icmp_echo_reply->Status == IP_SUCCESS);
 			} else if (IsNonTimeoutIcmpStatusError(icmp_echo_reply->Status)) {
-				wmtrnet->RecordEchoError(ttl - 1, GetIcmpErrorMessage(icmp_echo_reply->Status));
+				wmtrnet->RecordEchoError(ttl - 1, icmp_echo_reply->Status);
 			} else {
 				wmtrnet->RecordTimeout(ttl - 1);
 			}
 
 			double intervalMsD = wmtrnet->wmtrdlg->interval * 1000.0;
-			if (intervalMsD > (double)icmp_echo_reply->RoundTripTime) {
-				DWORD sleepMs = (DWORD)(intervalMsD - (double)icmp_echo_reply->RoundTripTime);
+			if (intervalMsD > rttMs) {
+				DWORD sleepMs = (DWORD)(intervalMsD - rttMs);
 				if (sleepMs > 0) {
 					if (WaitForSingleObject(wmtrnet->hStopEvent, sleepMs) == WAIT_OBJECT_0) {
 						break;
@@ -843,7 +859,7 @@ unsigned __stdcall TraceThread(void *p)
 		} else {
 			DWORD err = GetLastError();
 			if (IsNonTimeoutIcmpStatusError(err)) {
-				wmtrnet->RecordEchoError(ttl - 1, GetIcmpErrorMessage(err));
+				wmtrnet->RecordEchoError(ttl - 1, err);
 			} else {
 				wmtrnet->RecordTimeout(ttl - 1);
 			}
@@ -860,12 +876,18 @@ unsigned __stdcall TraceThread(void *p)
 
 int WinMTRNet::GetAddr(int at)
 {
+	if (at < 0 || at >= MaxHost) return 0;
 	ScopedCS lock(&ghCs);
 	return (int)ntohl((u_long)host[at].addr);
 }
 
 int WinMTRNet::GetName(int at, char *n)
 {
+	if (!n) return -1;
+	if (at < 0 || at >= MaxHost) {
+		n[0] = '\0';
+		return -1;
+	}
 	ScopedCS lock(&ghCs);
 	if (host[at].name[0] == '\0') {
 		FormatIPv4(host[at].addr, n, 255);
@@ -876,44 +898,51 @@ int WinMTRNet::GetName(int at, char *n)
 	return 0;
 }
 
-int WinMTRNet::GetBest(int at)
+double WinMTRNet::GetBest(int at)
 {
+	if (at < 0 || at >= MaxHost) return 0.0;
 	ScopedCS lock(&ghCs);
 	return host[at].best;
 }
 
-int WinMTRNet::GetWorst(int at)
+double WinMTRNet::GetWorst(int at)
 {
+	if (at < 0 || at >= MaxHost) return 0.0;
 	ScopedCS lock(&ghCs);
 	return host[at].worst;
 }
 
-int WinMTRNet::GetAvg(int at)
+double WinMTRNet::GetAvg(int at)
 {
+	if (at < 0 || at >= MaxHost) return 0.0;
 	ScopedCS lock(&ghCs);
 	return CalcAvgMs(host[at].total, host[at].returned);
 }
 
 int WinMTRNet::GetPercent(int at)
 {
+	if (at < 0 || at >= MaxHost) return 0;
 	ScopedCS lock(&ghCs);
 	return CalcLossPercent(host[at].xmit, host[at].returned);
 }
 
-int WinMTRNet::GetLast(int at)
+double WinMTRNet::GetLast(int at)
 {
+	if (at < 0 || at >= MaxHost) return 0.0;
 	ScopedCS lock(&ghCs);
 	return host[at].last;
 }
 
 int WinMTRNet::GetReturned(int at)
 {
+	if (at < 0 || at >= MaxHost) return 0;
 	ScopedCS lock(&ghCs);
 	return host[at].returned;
 }
 
 int WinMTRNet::GetXmit(int at)
 {
+	if (at < 0 || at >= MaxHost) return 0;
 	ScopedCS lock(&ghCs);
 	return host[at].xmit;
 }
@@ -957,6 +986,10 @@ int WinMTRNet::GetSnapshot(s_nethost *outHosts, int maxCount)
 
 void WinMTRNet::GetHostSnapshot(int at, s_nethost &outHost)
 {
+	if (at < 0 || at >= MaxHost) {
+		memset(&outHost, 0, sizeof(outHost));
+		return;
+	}
 	ScopedCS lock(&ghCs);
 	outHost = host[at];
 }
@@ -993,6 +1026,7 @@ void WinMTRNet::LaunchDnsLookup(int at, __int32 netAddr)
 
 void WinMTRNet::SetAddr(int at, __int32 addr)
 {
+	if (at < 0 || at >= MaxHost) return;
 	bool discovered = false;
 	{
 		ScopedCS lock(&ghCs);
@@ -1000,6 +1034,7 @@ void WinMTRNet::SetAddr(int at, __int32 addr)
 			TRACE_MSG("Start DnsResolverThread for new address " << addr << ". Old addr value was " << host[at].addr);
 			host[at].addr = addr;
 			// Clear any previous error string (e.g. "Request timed out.") now that a valid hop responded
+			host[at].lastError = 0;
 			host[at].name[0] = '\0';
 			discovered = true;
 			LaunchDnsLookup(at, addr);
@@ -1012,50 +1047,59 @@ void WinMTRNet::SetAddr(int at, __int32 addr)
 
 void WinMTRNet::SetName(int at, const char *n)
 {
+	if (at < 0 || at >= MaxHost || !n) return;
 	ScopedCS lock(&ghCs);
 	strncpy(host[at].name, n, sizeof(host[at].name) - 1);
 	host[at].name[sizeof(host[at].name) - 1] = '\0';
 }
 
-void WinMTRNet::SetBest(int at, int current)
+void WinMTRNet::SetBest(int at, double current)
 {
+	if (at < 0 || at >= MaxHost) return;
+	if (current < 0.0) current = 0.0;
 	ScopedCS lock(&ghCs);
 	if (host[at].best > current || host[at].returned == 0) {
 		host[at].best = current;
 	}
-	if (host[at].worst < current) {
+	if (host[at].worst < current || host[at].returned == 0) {
 		host[at].worst = current;
 	}
 }
 
-void WinMTRNet::SetWorst(int at, int current)
+void WinMTRNet::SetWorst(int at, double current)
 {
 	// Maintained for interface compatibility; worst is updated atomically in RecordEchoReply/SetBest.
 	(void)at;
 	(void)current;
 }
 
-void WinMTRNet::SetLast(int at, int last)
+void WinMTRNet::SetLast(int at, double last)
 {
+	if (at < 0 || at >= MaxHost) return;
+	if (last < 0.0) last = 0.0;
 	ScopedCS lock(&ghCs);
 	host[at].last = last;
-	host[at].total += (unsigned __int64)last;
+	host[at].total += last;
 }
 
 void WinMTRNet::AddReturned(int at)
 {
+	if (at < 0 || at >= MaxHost) return;
 	ScopedCS lock(&ghCs);
 	host[at].returned++;
 }
 
 void WinMTRNet::AddXmit(int at)
 {
+	if (at < 0 || at >= MaxHost) return;
 	ScopedCS lock(&ghCs);
 	host[at].xmit++;
 }
 
-void WinMTRNet::RecordEchoReply(int at, int rtt, __int32 addr, bool isEchoReply)
+void WinMTRNet::RecordEchoReply(int at, double rtt, __int32 addr, bool isEchoReply)
 {
+	if (at < 0 || at >= MaxHost) return;
+	if (rtt < 0.0) rtt = 0.0;
 	bool newHop = false;
 	{
 		ScopedCS lock(&ghCs);
@@ -1063,16 +1107,17 @@ void WinMTRNet::RecordEchoReply(int at, int rtt, __int32 addr, bool isEchoReply)
 		if (host[at].returned == 0 || host[at].best > rtt) {
 			host[at].best = rtt;
 		}
-		if (host[at].worst < rtt) {
+		if (host[at].returned == 0 || host[at].worst < rtt) {
 			host[at].worst = rtt;
 		}
 		host[at].last = rtt;
-		host[at].total += (unsigned __int64)rtt;
+		host[at].total += rtt;
 		host[at].returned++;
 		reachedDest[at] = isEchoReply;
 		if (host[at].addr == 0 && addr != 0) {
 			host[at].addr = addr;
 			// Clear any previous error string (e.g. "Request timed out.") now that a valid hop responded
+			host[at].lastError = 0;
 			host[at].name[0] = '\0';
 			newHop = true;
 			LaunchDnsLookup(at, addr);
@@ -1081,13 +1126,16 @@ void WinMTRNet::RecordEchoReply(int at, int rtt, __int32 addr, bool isEchoReply)
 	NotifyUI(newHop);
 }
 
-void WinMTRNet::RecordEchoError(int at, const char *errMsg)
+void WinMTRNet::RecordEchoError(int at, unsigned long status)
 {
+	if (at < 0 || at >= MaxHost) return;
 	{
 		ScopedCS lock(&ghCs);
 		host[at].xmit++;
 		if (host[at].addr == 0) {
-			strncpy(host[at].name, errMsg, sizeof(host[at].name) - 1);
+			host[at].lastError = status;
+			std::string errMsg = GetIcmpErrorMessageUtf8(status);
+			strncpy(host[at].name, errMsg.c_str(), sizeof(host[at].name) - 1);
 			host[at].name[sizeof(host[at].name) - 1] = '\0';
 		}
 	}
@@ -1096,6 +1144,7 @@ void WinMTRNet::RecordEchoError(int at, const char *errMsg)
 
 void WinMTRNet::RecordTimeout(int at)
 {
+	if (at < 0 || at >= MaxHost) return;
 	{
 		ScopedCS lock(&ghCs);
 		host[at].xmit++;
@@ -1123,6 +1172,7 @@ void WinMTRNet::NotifyUI(bool immediate)
 
 void WinMTRNet::OnDnsResolved(int at, LONG generation, __int32 netAddr, const char *resolvedName, bool cacheHit)
 {
+	if (at < 0 || at >= MaxHost || !resolvedName) return;
 	bool updated = false;
 	{
 		ScopedCS lock(&ghCs);
@@ -1152,22 +1202,12 @@ unsigned __stdcall DnsResolverThread(void *p)
 	resolved[0] = '\0';
 	bool positive = false;
 
-	LPFNGETNAMEINFO fnGni = state->fnGetNameInfo;
-	if (fnGni != NULL) {
-		struct sockaddr_in sa;
-		memset(&sa, 0, sizeof(sa));
-		sa.sin_family = AF_INET;
-		sa.sin_addr.s_addr = (u_long)netAddr;
-		if (fnGni((const struct sockaddr*)&sa, sizeof(sa), resolved, sizeof(resolved), NULL, 0, NI_NAMEREQD) == 0 && resolved[0] != '\0') {
-			positive = true;
-		}
-	} else {
-		struct hostent *phent = gethostbyaddr((const char*)&netAddr, sizeof(netAddr), AF_INET);
-		if (phent && phent->h_name && phent->h_name[0] != '\0') {
-			strncpy(resolved, phent->h_name, sizeof(resolved) - 1);
-			resolved[sizeof(resolved) - 1] = '\0';
-			positive = true;
-		}
+	struct sockaddr_in sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sin_family = AF_INET;
+	sa.sin_addr.s_addr = (u_long)netAddr;
+	if (getnameinfo((const struct sockaddr*)&sa, sizeof(sa), resolved, sizeof(resolved), NULL, 0, NI_NAMEREQD) == 0 && resolved[0] != '\0') {
+		positive = true;
 	}
 
 	if (!positive) {

@@ -26,8 +26,10 @@
 #include "WinMTRDialog.h"
 #include "WinMTRHelp.h"
 #include "WinMTRLang.h"
+#include "WinMTRTheme.h"
 #include <algorithm>
-#include <iostream>
+#include <vector>
+#include <string>
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -83,164 +85,180 @@ BOOL WinMTRMain::InitInstance()
 	m_pMainWnd = &mtrDialog;
 	m_nCmdShow = SW_SHOWNORMAL;
 
-	if (m_lpCmdLine && m_lpCmdLine[0] != '\0') {
-		std::string cmdCopy(m_lpCmdLine);
-		cmdCopy.push_back(' ');
-		if (!ParseCommandLineParams(&cmdCopy[0], &mtrDialog)) {
+	if (m_lpCmdLine && m_lpCmdLine[0] != L'\0') {
+		if (!ParseCommandLineParams(m_lpCmdLine, &mtrDialog)) {
 			return FALSE;
 		}
 	}
 
-	int nResponse = mtrDialog.DoModal();
-
+	INT_PTR nResponse = mtrDialog.DoModal();
+	(void)nResponse;
 
 	return FALSE;
 }
 
+namespace {
+
+void TokenizeCommandLine(const wchar_t* cmd, std::vector<std::wstring>& tokens)
+{
+	tokens.clear();
+	if (!cmd) return;
+
+	const wchar_t* p = cmd;
+	while (*p) {
+		while (*p == L' ' || *p == L'\t' || *p == L'\r' || *p == L'\n') {
+			++p;
+		}
+		if (!*p) break;
+
+		std::wstring tok;
+		bool inQuotes = false;
+		while (*p) {
+			wchar_t ch = *p;
+			if (ch == L'"') {
+				inQuotes = !inQuotes;
+				++p;
+			} else if (!inQuotes && (ch == L' ' || ch == L'\t' || ch == L'\r' || ch == L'\n')) {
+				break;
+			} else {
+				tok.push_back(ch);
+				++p;
+			}
+		}
+		if (!tok.empty()) {
+			tokens.push_back(tok);
+		}
+	}
+}
+
+BOOL LoadDarkModeFromRegistry()
+{
+	BOOL dark = TRUE;
+	HKEY hKey = NULL;
+	if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\WinMTR\\Config", 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+		DWORD val = 1;
+		DWORD size = sizeof(val);
+		DWORD type = 0;
+		if (RegQueryValueExW(hKey, L"DarkMode", 0, &type, (LPBYTE)&val, &size) == ERROR_SUCCESS && type == REG_DWORD) {
+			dark = (val != 0) ? TRUE : FALSE;
+		}
+		RegCloseKey(hKey);
+	}
+	return dark;
+}
+
+} // namespace
 
 //*****************************************************************************
 // WinMTRMain::ParseCommandLineParams
 //
 // 
 //*****************************************************************************
-bool WinMTRMain::ParseCommandLineParams(LPTSTR cmd, WinMTRDialog *wmtrdlg)
+bool WinMTRMain::ParseCommandLineParams(const wchar_t *cmd, WinMTRDialog *wmtrdlg)
 {
-	char value[1024];
-	std::string host_name = "";
+	std::vector<std::wstring> tokens;
+	TokenizeCommandLine(cmd, tokens);
 
-	if(GetParamValue(cmd, "lang",'g', value)) {
-		WinMTRLanguage cmdLang = WINMTR_LANG_EN;
-		if (WinMTRLang::ParseLanguageCode(value, cmdLang)) {
-			WinMTRLang::Instance().SetLanguage(cmdLang);
-			wmtrdlg->SetLanguage(cmdLang);
-			wmtrdlg->hasLanguageFromCmdLine = true;
+	bool showHelp = false;
+	bool hasDarkOverride = false;
+	BOOL darkOverride = TRUE;
+	std::wstring hostName;
+	bool endOfOptions = false;
+
+	for (size_t i = 0; i < tokens.size(); ++i) {
+		const std::wstring& tok = tokens[i];
+		if (!endOfOptions && tok == L"--") {
+			endOfOptions = true;
+			continue;
+		}
+
+		if (!endOfOptions && tok.size() > 1 && tok[0] == L'-') {
+			std::wstring flag = tok;
+			std::wstring inlineVal;
+			bool hasInlineVal = false;
+			size_t eqPos = tok.find(L'=');
+			if (eqPos != std::wstring::npos) {
+				flag = tok.substr(0, eqPos);
+				inlineVal = tok.substr(eqPos + 1);
+				hasInlineVal = true;
+			}
+
+			auto takeValue = [&](std::wstring& outVal) -> bool {
+				if (hasInlineVal) {
+					outVal = inlineVal;
+					return !outVal.empty();
+				}
+				if (i + 1 < tokens.size()) {
+					outVal = tokens[++i];
+					return true;
+				}
+				return false;
+			};
+
+			if (_wcsicmp(flag.c_str(), L"--help") == 0 || flag == L"-h" || flag == L"-?") {
+				showHelp = true;
+			} else if (_wcsicmp(flag.c_str(), L"--numeric") == 0 || flag == L"-n") {
+				wmtrdlg->SetUseDNS(FALSE);
+				wmtrdlg->hasUseDNSFromCmdLine = true;
+			} else if (_wcsicmp(flag.c_str(), L"--dark") == 0 || flag == L"-d") {
+				hasDarkOverride = true;
+				darkOverride = TRUE;
+				wmtrdlg->SetDarkMode(TRUE);
+				wmtrdlg->hasDarkModeFromCmdLine = true;
+			} else if (_wcsicmp(flag.c_str(), L"--light") == 0 || flag == L"-l") {
+				hasDarkOverride = true;
+				darkOverride = FALSE;
+				wmtrdlg->SetDarkMode(FALSE);
+				wmtrdlg->hasDarkModeFromCmdLine = true;
+			} else if (_wcsicmp(flag.c_str(), L"--lang") == 0 || flag == L"-g") {
+				std::wstring val;
+				if (takeValue(val)) {
+					WinMTRLanguage cmdLang = WINMTR_LANG_EN;
+					if (WinMTRLang::ParseLanguageCode(val.c_str(), cmdLang)) {
+						WinMTRLang::Instance().SetLanguage(cmdLang);
+						wmtrdlg->SetLanguage(cmdLang);
+						wmtrdlg->hasLanguageFromCmdLine = true;
+					}
+				}
+			} else if (_wcsicmp(flag.c_str(), L"--interval") == 0 || flag == L"-i") {
+				std::wstring val;
+				if (takeValue(val)) {
+					std::replace(val.begin(), val.end(), L',', L'.');
+					wmtrdlg->SetInterval((float)_wtof(val.c_str()));
+					wmtrdlg->hasIntervalFromCmdLine = true;
+				}
+			} else if (_wcsicmp(flag.c_str(), L"--size") == 0 || flag == L"-s") {
+				std::wstring val;
+				if (takeValue(val)) {
+					wmtrdlg->SetPingSize(_wtoi(val.c_str()));
+					wmtrdlg->hasPingsizeFromCmdLine = true;
+				}
+			} else if (_wcsicmp(flag.c_str(), L"--maxLRU") == 0 || flag == L"-m") {
+				std::wstring val;
+				if (takeValue(val)) {
+					wmtrdlg->SetMaxLRU(_wtoi(val.c_str()));
+					wmtrdlg->hasMaxLRUFromCmdLine = true;
+				}
+			}
+		} else {
+			if (hostName.empty()) {
+				hostName = tok;
+			}
 		}
 	}
 
-	if(GetParamValue(cmd, "help",'h', value)) {
+	if (showHelp) {
+		BOOL helpDark = hasDarkOverride ? darkOverride : LoadDarkModeFromRegistry();
+		WinMTRTheme::Instance().SetDarkMode(helpDark != FALSE);
 		WinMTRHelp mtrHelp;
 		m_pMainWnd = &mtrHelp;
 		mtrHelp.DoModal();
 		return false;
 	}
 
-	if(GetHostNameParamValue(cmd, host_name)) {
-		wmtrdlg->SetHostName(host_name.c_str());
+	if (!hostName.empty()) {
+		wmtrdlg->SetHostName(hostName.c_str());
 	}
-	if(GetParamValue(cmd, "interval",'i', value)) {
-		wmtrdlg->SetInterval((float)atof(value));
-		wmtrdlg->hasIntervalFromCmdLine = true;
-	}
-	if(GetParamValue(cmd, "size",'s', value)) {
-		wmtrdlg->SetPingSize(atoi(value));
-		wmtrdlg->hasPingsizeFromCmdLine = true;
-	}
-	if(GetParamValue(cmd, "maxLRU",'m', value)) {
-		wmtrdlg->SetMaxLRU(atoi(value));
-		wmtrdlg->hasMaxLRUFromCmdLine = true;
-	}
-	if(GetParamValue(cmd, "numeric",'n', value)) {
-		wmtrdlg->SetUseDNS(FALSE);
-		wmtrdlg->hasUseDNSFromCmdLine = true;
-	}
-	if(GetParamValue(cmd, "dark",'d', value)) {
-		wmtrdlg->SetDarkMode(TRUE);
-		wmtrdlg->hasDarkModeFromCmdLine = true;
-	}
-	if(GetParamValue(cmd, "light",'l', value)) {
-		wmtrdlg->SetDarkMode(FALSE);
-		wmtrdlg->hasDarkModeFromCmdLine = true;
-	}
+
 	return true;
-}
-
-//*****************************************************************************
-// WinMTRMain::GetParamValue
-//
-// 
-//*****************************************************************************
-int WinMTRMain::GetParamValue(LPTSTR cmd, const char * param, char sparam, char *value)
-{
-	char *p;
-	
-	char p_long[1024];
-	char p_short[1024];
-	
-	sprintf(p_long,"--%s ", param);
-	sprintf(p_short,"-%c ", sparam);
-	
-	p = strstr(cmd, p_long);
-	while (p && p != cmd && *(p - 1) != ' ') {
-		p = strstr(p + 1, p_long);
-	}
-	if (!p) {
-		p = strstr(cmd, p_short);
-		while (p && p != cmd && *(p - 1) != ' ') {
-			p = strstr(p + 1, p_short);
-		}
-	}
-
-	if(p == NULL)
-		return 0;
-
-	if(strcmp(param,"numeric")==0 || strcmp(param,"dark")==0 || strcmp(param,"light")==0) 
-		return 1;
-
-	while(*p && *p!=' ')
-		p++;
-	while(*p==' ') p++;
-	
-	int i = 0;
-	while(*p && *p!=' ' && i < 1023)
-		value[i++] = *p++;
-	value[i]='\0';
-
-	return 1;
-}
-
-//*****************************************************************************
-// WinMTRMain::GetHostNameParamValue
-//
-// 
-//*****************************************************************************
-int WinMTRMain::GetHostNameParamValue(LPTSTR cmd, std::string& host_name)
-{
-// WinMTR -h -i 1 -n google.com
-	int size = (int)strlen(cmd);
-	std::string name = "";
-	while(size > 0 && cmd[size - 1] == ' ')
-		size--;
-
-	while(size-- && cmd[size] != ' ' && (cmd[size] != '-' || size == 0 || cmd[size - 1] != ' ')) {
-		name = cmd[size] + name;
-	}
-
-	if(size < 0) {
-		if(name.length() == 0) {
-			return 0;
-		} else {
-			host_name = name;
-			return 1;
-		}
-	}
-	if(cmd[size] == '-' && (size == 0 || cmd[size - 1] == ' ')) {
-		// no target specified
-		return 0;
-	}
-
-	std::string possible_argument = "";
-
-	while(size-- && cmd[size] != ' ') {
-		possible_argument = cmd[size] + possible_argument;
-	}
-
-	if(possible_argument.length() && (possible_argument[0] != '-' ||
-		possible_argument == "-n" || possible_argument == "--numeric" ||
-		possible_argument == "-d" || possible_argument == "--dark" ||
-		possible_argument == "-l" || possible_argument == "--light")) {
-		host_name = name;
-		return 1;
-	}
-
-	return 0;
 }

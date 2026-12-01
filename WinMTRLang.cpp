@@ -316,19 +316,10 @@ WinMTRLang& WinMTRLang::Instance()
 WinMTRLang::WinMTRLang()
 	: m_lang(WINMTR_LANG_EN)
 {
-	BuildCache();
 }
 
 WinMTRLang::~WinMTRLang()
 {
-}
-
-void WinMTRLang::BuildCache()
-{
-	for (int i = 0; i < STR_COUNT; i++) {
-		m_cache[WINMTR_LANG_EN][i] = WideToActiveCP(kStringsEN[i]);
-		m_cache[WINMTR_LANG_TR][i] = WideToActiveCP(kStringsTR[i]);
-	}
 }
 
 void WinMTRLang::SetLanguage(WinMTRLanguage lang)
@@ -339,33 +330,34 @@ void WinMTRLang::SetLanguage(WinMTRLanguage lang)
 	m_lang = lang;
 }
 
-const char* WinMTRLang::GetLanguageCode() const
+const wchar_t* WinMTRLang::GetLanguageCode() const
 {
 	return LanguageToCode(m_lang);
 }
 
-const char* WinMTRLang::LanguageToCode(WinMTRLanguage lang)
+const wchar_t* WinMTRLang::LanguageToCode(WinMTRLanguage lang)
 {
-	return (lang == WINMTR_LANG_TR) ? "tr" : "en";
+	return (lang == WINMTR_LANG_TR) ? L"tr" : L"en";
 }
 
-bool WinMTRLang::ParseLanguageCode(const char* code, WinMTRLanguage& outLang)
+bool WinMTRLang::ParseLanguageCode(const wchar_t* code, WinMTRLanguage& outLang)
 {
-	if (!code || code[0] == '\0') {
+	if (!code || code[0] == L'\0') {
 		return false;
 	}
-	if (_stricmp(code, "tr") == 0 ||
-		_stricmp(code, "tr-tr") == 0 ||
-		_stricmp(code, "tr_tr") == 0 ||
-		_stricmp(code, "turkish") == 0 ||
-		_stricmp(code, "turkce") == 0) {
+	if (_wcsicmp(code, L"tr") == 0 ||
+		_wcsicmp(code, L"tr-tr") == 0 ||
+		_wcsicmp(code, L"tr_tr") == 0 ||
+		_wcsicmp(code, L"turkish") == 0 ||
+		_wcsicmp(code, L"turkce") == 0 ||
+		_wcsicmp(code, L"t\u00FCrk\u00E7e") == 0) {
 		outLang = WINMTR_LANG_TR;
 		return true;
 	}
-	if (_stricmp(code, "en") == 0 ||
-		_stricmp(code, "en-us") == 0 ||
-		_stricmp(code, "en_us") == 0 ||
-		_stricmp(code, "english") == 0) {
+	if (_wcsicmp(code, L"en") == 0 ||
+		_wcsicmp(code, L"en-us") == 0 ||
+		_wcsicmp(code, L"en_us") == 0 ||
+		_wcsicmp(code, L"english") == 0) {
 		outLang = WINMTR_LANG_EN;
 		return true;
 	}
@@ -388,13 +380,13 @@ WinMTRLanguage WinMTRLang::LoadLanguageFromRegistry(bool* pFoundInRegistry)
 	}
 
 	HKEY hKey = NULL;
-	if (RegOpenKeyEx(HKEY_CURRENT_USER, "Software\\WinMTR\\Config", 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
-		char buf[32];
-		DWORD size = sizeof(buf) - 1;
+	if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\WinMTR\\Config", 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+		wchar_t buf[32];
+		DWORD size = sizeof(buf) - sizeof(wchar_t);
 		DWORD type = 0;
-		if (RegQueryValueEx(hKey, "Language", 0, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS &&
+		if (RegQueryValueExW(hKey, L"Language", 0, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS &&
 			(type == REG_SZ || type == REG_EXPAND_SZ) && size > 0) {
-			buf[size] = '\0';
+			buf[size / sizeof(wchar_t)] = L'\0';
 			WinMTRLanguage parsed = WINMTR_LANG_EN;
 			if (ParseLanguageCode(buf, parsed)) {
 				RegCloseKey(hKey);
@@ -414,37 +406,36 @@ void WinMTRLang::SaveLanguageToRegistry(WinMTRLanguage lang)
 {
 	HKEY hKey = NULL;
 	DWORD disp = 0;
-	if (RegCreateKeyEx(HKEY_CURRENT_USER, "Software\\WinMTR\\Config", 0, NULL,
+	if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\WinMTR\\Config", 0, NULL,
 		REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, NULL, &hKey, &disp) == ERROR_SUCCESS) {
-		const char* code = LanguageToCode(lang);
-		RegSetValueEx(hKey, "Language", 0, REG_SZ, (const BYTE*)code, (DWORD)(strlen(code) + 1));
+		const wchar_t* code = LanguageToCode(lang);
+		RegSetValueExW(hKey, L"Language", 0, REG_SZ, (const BYTE*)code, (DWORD)((wcslen(code) + 1) * sizeof(wchar_t)));
 		RegCloseKey(hKey);
 	}
 }
 
-const char* WinMTRLang::Get(WinMTRStrId id) const
+const wchar_t* WinMTRLang::Get(WinMTRStrId id) const
 {
 	return GetFor(m_lang, id);
 }
 
-const char* WinMTRLang::GetFor(WinMTRLanguage lang, WinMTRStrId id) const
+const wchar_t* WinMTRLang::GetFor(WinMTRLanguage lang, WinMTRStrId id) const
 {
-	int langIdx = (lang == WINMTR_LANG_TR) ? WINMTR_LANG_TR : WINMTR_LANG_EN;
 	if (id < 0 || id >= STR_COUNT) {
-		return "";
+		return L"";
 	}
-	return m_cache[langIdx][id].c_str();
+	return (lang == WINMTR_LANG_TR) ? kStringsTR[id] : kStringsEN[id];
 }
 
-const char* WinMTRLang::GetColumnName(int col) const
+const wchar_t* WinMTRLang::GetColumnName(int col) const
 {
 	if (col < 0 || col >= MTR_NR_COLS) {
-		return "";
+		return L"";
 	}
 	return Get((WinMTRStrId)(STR_COL_HOSTNAME + col));
 }
 
-const char* WinMTRLang::GetIcmpErrorMessage(unsigned long status) const
+const wchar_t* WinMTRLang::GetIcmpErrorMessage(unsigned long status) const
 {
 	switch (status) {
 		case IP_BUF_TOO_SMALL:          return Get(STR_ICMP_BUF_TOO_SMALL);
@@ -469,7 +460,41 @@ const char* WinMTRLang::GetIcmpErrorMessage(unsigned long status) const
 	}
 }
 
-std::string WinMTRLang::WideToActiveCP(const wchar_t* wide)
+std::string WinMTRLang::WideToUtf8(const wchar_t* wide)
+{
+	if (!wide || wide[0] == L'\0') {
+		return std::string();
+	}
+	int needed = ::WideCharToMultiByte(CP_UTF8, 0, wide, -1, NULL, 0, NULL, NULL);
+	if (needed <= 1) {
+		return std::string();
+	}
+	std::vector<char> buf(needed);
+	::WideCharToMultiByte(CP_UTF8, 0, wide, -1, &buf[0], needed, NULL, NULL);
+	return std::string(&buf[0]);
+}
+
+std::wstring WinMTRLang::Utf8ToWide(const char* text)
+{
+	if (!text || text[0] == '\0') {
+		return std::wstring();
+	}
+	int needed = ::MultiByteToWideChar(CP_UTF8, 0, text, -1, NULL, 0);
+	if (needed <= 1) {
+		needed = ::MultiByteToWideChar(CP_ACP, 0, text, -1, NULL, 0);
+		if (needed <= 1) {
+			return std::wstring();
+		}
+		std::vector<wchar_t> buf(needed);
+		::MultiByteToWideChar(CP_ACP, 0, text, -1, &buf[0], needed);
+		return std::wstring(&buf[0]);
+	}
+	std::vector<wchar_t> buf(needed);
+	::MultiByteToWideChar(CP_UTF8, 0, text, -1, &buf[0], needed);
+	return std::wstring(&buf[0]);
+}
+
+std::string WinMTRLang::WideToAnsi(const wchar_t* wide)
 {
 	if (!wide || wide[0] == L'\0') {
 		return std::string();
@@ -483,46 +508,10 @@ std::string WinMTRLang::WideToActiveCP(const wchar_t* wide)
 	return std::string(&buf[0]);
 }
 
-std::wstring WinMTRLang::ActiveCPToWide(const char* text)
+int WinMTRLang::DisplayLength(const wchar_t* text)
 {
-	if (!text || text[0] == '\0') {
-		return std::wstring();
-	}
-	int needed = ::MultiByteToWideChar(CP_ACP, 0, text, -1, NULL, 0);
-	if (needed <= 1) {
-		return std::wstring();
-	}
-	std::vector<wchar_t> buf(needed);
-	::MultiByteToWideChar(CP_ACP, 0, text, -1, &buf[0], needed);
-	return std::wstring(&buf[0]);
-}
-
-std::string WinMTRLang::ActiveCPToUtf8(const char* text)
-{
-	if (!text || text[0] == '\0') {
-		return std::string();
-	}
-	if (::GetACP() == CP_UTF8) {
-		return std::string(text);
-	}
-	std::wstring wide = ActiveCPToWide(text);
-	if (wide.empty()) {
-		return std::string();
-	}
-	int needed = ::WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, NULL, 0, NULL, NULL);
-	if (needed <= 1) {
-		return std::string();
-	}
-	std::vector<char> buf(needed);
-	::WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, &buf[0], needed, NULL, NULL);
-	return std::string(&buf[0]);
-}
-
-int WinMTRLang::DisplayLength(const char* text)
-{
-	if (!text || text[0] == '\0') {
+	if (!text || text[0] == L'\0') {
 		return 0;
 	}
-	int wideLen = ::MultiByteToWideChar(CP_ACP, 0, text, -1, NULL, 0);
-	return (wideLen > 1) ? (wideLen - 1) : (int)strlen(text);
+	return (int)wcslen(text);
 }
