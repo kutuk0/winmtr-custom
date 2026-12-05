@@ -111,8 +111,8 @@ BOOL WinMTROptions::OnInitDialog()
 	swprintf_s(strtmp, L"%d", maxLRU);
 	m_editMaxLRU.SetWindowText(strtmp);
 
-	m_checkDNS.SetCheck(useDNS);
-	m_checkDarkMode.SetCheck(darkMode);
+	m_checkDNS.SetCheck(useDNS ? BST_CHECKED : BST_UNCHECKED);
+	m_checkDarkMode.SetCheck(darkMode ? BST_CHECKED : BST_UNCHECKED);
 
 	int idxEn = m_comboLanguage.AddString(WinMTRLang::Instance().GetFor(WINMTR_LANG_EN, STR_LANG_NAME_EN));
 	if (idxEn != CB_ERR) {
@@ -169,8 +169,8 @@ void WinMTROptions::OnOK()
 {
 	wchar_t tmpstr[32];
 	
-	useDNS = m_checkDNS.GetCheck();
-	darkMode = m_checkDarkMode.GetCheck();
+	useDNS = (m_checkDNS.GetCheck() == BST_CHECKED) ? TRUE : FALSE;
+	darkMode = (m_checkDarkMode.GetCheck() == BST_CHECKED) ? TRUE : FALSE;
 
 	int sel = m_comboLanguage.GetCurSel();
 	if (sel != CB_ERR) {

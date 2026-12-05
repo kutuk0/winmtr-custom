@@ -352,13 +352,19 @@ void WinMTRDarkCheckBox::OnMouseLeave()
 
 void WinMTRDarkCheckBox::OnSetFocus(CWnd* pOldWnd)
 {
+	BOOL wasVisible = (GetStyle() & WS_VISIBLE) != 0;
+	if (wasVisible) DefWindowProc(WM_SETREDRAW, FALSE, 0);
 	CButton::OnSetFocus(pOldWnd);
+	if (wasVisible) DefWindowProc(WM_SETREDRAW, TRUE, 0);
 	Invalidate(FALSE);
 }
 
 void WinMTRDarkCheckBox::OnKillFocus(CWnd* pNewWnd)
 {
+	BOOL wasVisible = (GetStyle() & WS_VISIBLE) != 0;
+	if (wasVisible) DefWindowProc(WM_SETREDRAW, FALSE, 0);
 	CButton::OnKillFocus(pNewWnd);
+	if (wasVisible) DefWindowProc(WM_SETREDRAW, TRUE, 0);
 	Invalidate(FALSE);
 }
 
@@ -368,16 +374,22 @@ void WinMTRDarkCheckBox::OnEnable(BOOL bEnable)
 		m_hovered = false;
 		m_tracking = false;
 	}
+	BOOL wasVisible = (GetStyle() & WS_VISIBLE) != 0;
+	if (wasVisible) DefWindowProc(WM_SETREDRAW, FALSE, 0);
 	CButton::OnEnable(bEnable);
+	if (wasVisible) DefWindowProc(WM_SETREDRAW, TRUE, 0);
 	Invalidate(FALSE);
 }
 
 LRESULT WinMTRDarkCheckBox::OnBmSetCheck(WPARAM wParam, LPARAM lParam)
 {
-	LRESULT res = Default();
 	(void)wParam;
 	(void)lParam;
-	if (::IsWindow(m_hWnd)) {
+	BOOL wasVisible = (GetStyle() & WS_VISIBLE) != 0;
+	if (wasVisible) DefWindowProc(WM_SETREDRAW, FALSE, 0);
+	LRESULT res = Default();
+	if (wasVisible && ::IsWindow(m_hWnd)) {
+		DefWindowProc(WM_SETREDRAW, TRUE, 0);
 		Invalidate(FALSE);
 	}
 	return res;
@@ -387,10 +399,14 @@ LRESULT WinMTRDarkCheckBox::OnBmSetState(WPARAM wParam, LPARAM lParam)
 {
 	(void)wParam;
 	(void)lParam;
-	if (::IsWindow(m_hWnd)) {
+	BOOL wasVisible = (GetStyle() & WS_VISIBLE) != 0;
+	if (wasVisible) DefWindowProc(WM_SETREDRAW, FALSE, 0);
+	LRESULT res = Default();
+	if (wasVisible && ::IsWindow(m_hWnd)) {
+		DefWindowProc(WM_SETREDRAW, TRUE, 0);
 		Invalidate(FALSE);
 	}
-	return 0;
+	return res;
 }
 
 void WinMTRDarkCheckBox::OnPaint()
@@ -464,8 +480,14 @@ void WinMTRDarkCheckBox::OnPaint()
 
 		if (focused && !disabled) {
 			CRect rcFocus(rcText);
-			dc.DrawText(text, &rcFocus, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_CALCRECT);
+			dc.DrawText(text, &rcFocus, DT_LEFT | DT_SINGLELINE | DT_CALCRECT);
+			int textH = rcFocus.Height();
+			int topY = rcText.top + (rcText.Height() - textH) / 2;
+			rcFocus.top = topY;
+			rcFocus.bottom = topY + textH;
 			rcFocus.InflateRect(2, 1);
+			if (rcFocus.top < rc.top) rcFocus.top = rc.top;
+			if (rcFocus.bottom > rc.bottom) rcFocus.bottom = rc.bottom;
 			if (rcFocus.right > rc.right) rcFocus.right = rc.right;
 			dc.DrawFocusRect(&rcFocus);
 		}
@@ -844,6 +866,10 @@ void WinMTRDarkComboBox::PreSubclassWindow()
 {
 	CComboBox::PreSubclassWindow();
 	AttachListBox();
+	int editH = WinMTRTheme::ScaleDpi(m_hWnd, 20);
+	if (editH > 0) {
+		SetItemHeight(-1, editH);
+	}
 	int itemH = WinMTRTheme::ScaleDpi(m_hWnd, 22);
 	if (itemH > 0) {
 		SetItemHeight(0, itemH);
@@ -989,6 +1015,10 @@ void WinMTRDarkComboBox::SetDarkMode(bool dark)
 	if (!::IsWindow(m_hWnd)) return;
 	AttachListBox();
 
+	int editH = WinMTRTheme::ScaleDpi(m_hWnd, 20);
+	if (editH > 0) {
+		SetItemHeight(-1, editH);
+	}
 	int itemH = WinMTRTheme::ScaleDpi(m_hWnd, 22);
 	if (itemH > 0) {
 		SetItemHeight(0, itemH);
@@ -1385,6 +1415,16 @@ WinMTRDarkListCtrl::~WinMTRDarkListCtrl()
 {
 }
 
+LRESULT WinMTRDarkListCtrl::WindowProc(UINT message, WPARAM wParam, LPARAM lParam)
+{
+	if (message == LVM_DELETEALLITEMS) {
+		m_hotItem = -1;
+	} else if (message == LVM_DELETEITEM && (int)wParam == m_hotItem) {
+		m_hotItem = -1;
+	}
+	return CListCtrl::WindowProc(message, wParam, lParam);
+}
+
 void WinMTRDarkListCtrl::OnMouseMove(UINT nFlags, CPoint point)
 {
 	if (!m_tracking) {
@@ -1643,7 +1683,8 @@ void WinMTRTheme::SetDarkMode(bool dark)
 	RebuildBrushes();
 
 	if (m_fnSetPreferredAppMode) {
-		m_fnSetPreferredAppMode(m_darkMode ? 1 : 0);
+		// PreferredAppMode: 2 = ForceDark, 3 = ForceLight (independent of Windows OS theme)
+		m_fnSetPreferredAppMode(m_darkMode ? 2 : 3);
 	}
 	if (m_fnFlushMenuThemes) {
 		m_fnFlushMenuThemes();
@@ -1667,6 +1708,8 @@ void WinMTRTheme::ApplyWindowDarkFrame(HWND hWnd) const
 		m_fnDwmSetWindowAttribute(hWnd, DWMWA_CAPTION_COLOR, &captionClr, sizeof(captionClr));
 		m_fnDwmSetWindowAttribute(hWnd, DWMWA_TEXT_COLOR, &textClr, sizeof(textClr));
 	}
+	::SetWindowPos(hWnd, NULL, 0, 0, 0, 0,
+		SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
 void WinMTRTheme::ApplyControlTheme(HWND hWnd, LPCWSTR darkTheme, LPCWSTR lightTheme) const
@@ -1678,6 +1721,8 @@ void WinMTRTheme::ApplyControlTheme(HWND hWnd, LPCWSTR darkTheme, LPCWSTR lightT
 	if (m_fnSetWindowTheme) {
 		m_fnSetWindowTheme(hWnd, m_darkMode ? darkTheme : lightTheme, NULL);
 	}
+	::SetWindowPos(hWnd, NULL, 0, 0, 0, 0,
+		SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
 void WinMTRTheme::StyleLinkControl(WinMTRDarkLinkCtrl &link, COLORREF bgColor) const

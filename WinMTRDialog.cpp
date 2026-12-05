@@ -68,9 +68,9 @@ void AppendCentered(std::wstring &dest, const wchar_t *text, int width)
 	for (int i = 0; i < padRight; i++) dest += L' ';
 }
 
-int RoundTenths(double ms)
+__int64 RoundTenths(double ms)
 {
-	return (int)floor(ms * 10.0 + 0.5);
+	return (__int64)floor(ms * 10.0 + 0.5);
 }
 
 void FormatHopHostname(const s_nethost &h, wchar_t *buf, size_t bufCount)
@@ -394,7 +394,7 @@ void WinMTRDialog::ApplyTheme(bool subclassControls)
 	m_listHeader.SetDarkMode(dark);
 
 	theme.StyleLinkControl(m_linkStatus, theme.StatusBgColor());
-	statusBar.Invalidate(TRUE);
+	statusBar.RedrawWindow(NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
 void WinMTRDialog::ApplyLanguage()
@@ -602,7 +602,9 @@ BOOL WinMTRDialog::InitRegistry()
 		for(int i=0;i<maxLRU;i++) {
 			swprintf_s(key_name, L"Host%d", i+1);
 			value_size = sizeof(str_host) - sizeof(wchar_t);
-			if(RegQueryValueExW(hKey_v, key_name, 0, NULL, (BYTE *)str_host, &value_size) == ERROR_SUCCESS) {
+			DWORD valType = 0;
+			if(RegQueryValueExW(hKey_v, key_name, 0, &valType, (BYTE *)str_host, &value_size) == ERROR_SUCCESS &&
+				(valType == REG_SZ || valType == REG_EXPAND_SZ) && value_size > 0) {
 				str_host[value_size / sizeof(wchar_t)] = L'\0';
 				if (str_host[0] != L'\0') {
 					m_comboHost.AddString(str_host);
@@ -1264,7 +1266,9 @@ void WinMTRDialog::AddHostToLRU(const CString &sHost)
 	m_comboHost.UpdateDroppedWidth();
 
 	HKEY hKey = NULL;
-	LONG r = RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\WinMTR\\LRU", 0, KEY_ALL_ACCESS, &hKey);
+	DWORD disp = 0;
+	LONG r = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\WinMTR\\LRU", 0, NULL,
+		REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &hKey, &disp);
 	if (r == ERROR_SUCCESS) {
 		if (nrLRU >= maxLRU) {
 			nrLRU = 0;
@@ -1353,7 +1357,9 @@ void WinMTRDialog::OnOptions()
 		LONG r;
 		wchar_t key_name[20];
 
-		r = RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\WinMTR\\Config", 0, KEY_ALL_ACCESS, &hKey);
+		DWORD disp = 0;
+		r = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\WinMTR\\Config", 0, NULL,
+			REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &hKey, &disp);
 		if (r == ERROR_SUCCESS) {
 			tmp_dword = pingsize;
 			RegSetValueExW(hKey, L"PingSize", 0, REG_DWORD, (const BYTE *)&tmp_dword, sizeof(DWORD));
@@ -1370,7 +1376,8 @@ void WinMTRDialog::OnOptions()
 			RegCloseKey(hKey);
 		}
 		if(maxLRU < nrLRU) {
-			r = RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\WinMTR\\LRU", 0, KEY_ALL_ACCESS, &hKey);
+			r = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\WinMTR\\LRU", 0, NULL,
+				REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &hKey, &disp);
 			if (r == ERROR_SUCCESS) {
 				for(int i = maxLRU + 1; i<=nrLRU; i++) {
 						swprintf_s(key_name, L"Host%d", i);
@@ -2249,6 +2256,9 @@ LRESULT WinMTRDialog::OnWinMtrUpdate(WPARAM wParam, LPARAM lParam)
 			AddHostToLRU(CString(wideHost.c_str()));
 		}
 	} else {
+		if (wmtrnet) {
+			wmtrnet->ClearPendingUIUpdate();
+		}
 		if (state == TRACING || state == STOPPING) {
 			DisplayRedraw();
 		}

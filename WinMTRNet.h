@@ -90,6 +90,7 @@ public:
 	void	RecordTimeout(int at);
 	DWORD	GetHopTimeoutMs(int at, DWORD intervalMs);
 	void	NotifyUI(bool immediate = false);
+	void	ClearPendingUIUpdate();
 
 	static void   FormatIPv4(__int32 netAddr, char *buf, size_t bufSize);
 	static int    CalcLossPercent(int xmit, int returned);
@@ -114,7 +115,7 @@ public:
 
 private:
 	int		GetMaxUnlocked() const;
-	void	LaunchDnsLookup(int at, __int32 netAddr);
+	void	DispatchDnsLookup(int at, __int32 netAddr, LONG generation);
 	void	RunAsyncTraceLoop(int address);
 	void	RunThreadedTraceLoop(int address);
 
@@ -126,7 +127,8 @@ private:
 	bool					reachedDest[MaxHost];
 	CRITICAL_SECTION		ghCs;
 	DnsSharedState			*dnsState;
-	volatile LONG			lastNotifyTick;
+	volatile LONGLONG		lastNotifyTick;
+	volatile LONG			uiUpdatePending;
 };
 
 #endif	// ifndef WINMTRNET_H_
